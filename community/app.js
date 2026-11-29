@@ -1371,6 +1371,8 @@ setLang(detectLang(BOOT.tgLang));
   // переводы между лигами в сезоне (админ): league.season_out = { "<номер сезона>": { D: { pid: "ГГГГ-ММ-ДД" } } } — игрок убран из таблицы этой лиги
   const seasonOut = (S, lg) => ((((state.league || {}).season_out || {})[S.n] || {})[lg]) || {};
   const seasonOf = d => SEASONS.find(x => d && d >= x.start && d <= x.end);
+  // сняты с гонки за финал (админ): league.season_off = { "<номер сезона>": { pid: "ГГГГ-ММ-ДД" } } — очки до этой даты остаются, место в зоне финала не занимает
+  const seasonOff = S => (((state.league || {}).season_off || {})[S.n]) || {};
   const splitLg = (tt, pid) => { const m = tt.s.season_lg || {}; if (LEAGUES.includes(m[pid])) return m[pid];
     const S = seasonOf(tt.date), since = S && seasonOut(S, "D")[pid]; if (since && tt.date >= since) return "C"; // перевели из D — в смешанных турнирах дальше в C
     return lgByLevel(pid); };
@@ -1436,13 +1438,17 @@ setLang(detectLang(BOOT.tgLang));
   function seasonTable(season, lg) {
     const ts = state.tournaments.filter(tt => tt.status === "played" && !isTestT(tt) && tt.date && tt.date >= season.start && tt.date <= season.end && (tLeague(tt) === lg || tLeague(tt) === "split"))
       .sort((a, b) => (a.date || "").localeCompare(b.date || "") || a.seq - b.seq);
-    const by = {}, out = seasonOut(season, lg);
+    const by = {}, out = seasonOut(season, lg), off = seasonOff(season);
     ts.forEach(tt => { let only = null;
       if (tLeague(tt) === "split") { const ids = [...new Set(tGamesOf(tt.id).filter(scoredG).flatMap(g => g.teamA.concat(g.teamB)))]; only = new Set(ids.filter(id => splitLg(tt, id) === lg)); if (!only.size) return; }
       const pl = tournamentPlaces(tt, only); if (!pl) return;
-      Object.entries(pl).forEach(([id, r]) => { if (out[id]) return; const x = by[id] = by[id] || { id, pts: 0, n: 0, wins: 0, pod: 0, list: [] }; x.pts += r.pts; x.n++; if (r.place === 1) x.wins++; if (r.place <= 3) x.pod++; x.list.push({ tt, ...r }); }); });
-    const rows = Object.values(by).sort((a, b) => b.pts - a.pts || b.wins - a.wins || b.pod - a.pod || pname(a.id).localeCompare(pname(b.id)));
-    rows.forEach((r, k) => { const pr = rows[k - 1]; r.pos = pr && pr.pts === r.pts && pr.wins === r.wins && pr.pod === r.pod ? pr.pos : k + 1; r.z = k < season.finalists; });
+      Object.entries(pl).forEach(([id, r]) => { if (out[id] || (off[id] && tt.date >= off[id])) return; const x = by[id] = by[id] || { id, pts: 0, n: 0, wins: 0, pod: 0, list: [] }; x.pts += r.pts; x.n++; if (r.place === 1) x.wins++; if (r.place <= 3) x.pod++; x.list.push({ tt, ...r }); }); });
+    const all = Object.values(by).sort((a, b) => b.pts - a.pts || b.wins - a.wins || b.pod - a.pod || pname(a.id).localeCompare(pname(b.id)));
+    // снятые с гонки — внизу отдельным блоком: места и зону финала считаем только среди остальных
+    const act = all.filter(r => !off[r.id]), gone = all.filter(r => off[r.id]);
+    act.forEach((r, k) => { const pr = act[k - 1]; r.pos = pr && pr.pts === r.pts && pr.wins === r.wins && pr.pod === r.pod ? pr.pos : k + 1; r.z = k < season.finalists; });
+    gone.forEach(r => { r.pos = null; r.z = false; r.off = off[r.id]; });
+    const rows = act.concat(gone);
     return { ts: ts.filter(tt => tGamesOf(tt.id).some(scoredG) && Object.values(by).some(r => r.list.some(x => x.tt === tt))), rows };
   }
   const ptsWord = n => t(n % 10 === 1 && n % 100 !== 11 ? "pt1" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "pt2" : "pt5", { n });
@@ -1453,28 +1459,32 @@ setLang(detectLang(BOOT.tgLang));
     const tabs = LEAGUES.map(lg => ({ lg, ...seasonTable(S, lg) }));
     let lg = state.view.sLeague;
     if (!lg) { const mine = me && tabs.find(x => x.rows.some(r => r.id === me.id)); lg = mine ? mine.lg : "D"; }
-    const cur = tabs.find(x => x.lg === lg), rows = cur.rows, F = S.finalists;
-    const myRow = me && rows.find(r => r.id === me.id), cut = rows[F - 1];
+    const cur = tabs.find(x => x.lg === lg), rows = cur.rows, F = S.finalists, actN = rows.filter(r => !r.off).length;
+    const myRow = me && rows.find(r => r.id === me.id), cut = rows.filter(r => !r.off)[F - 1];
     let myCard;
-    if (myRow) {
+    if (myRow && myRow.off) {
+      myCard = `<div class="card s-me"><div class="s-me-pos un s-me-off">—</div>
+        <div style="flex:1;min-width:0;"><div class="un" style="font-weight:700;font-size:16px;">${t("s_me_off")}</div>
+        <div class="tiny" style="margin-top:3px;">${ptsWord(myRow.pts)} · ${t("s_tourn_n", { n: myRow.n })}</div></div></div>`;
+    } else if (myRow) {
       const inZone = myRow.z, gap = !inZone && cut ? cut.pts - myRow.pts + 1 : 0;
       myCard = `<div class="card hot-card s-me"><div class="s-me-pos un">${myRow.pos}</div>
         <div style="flex:1;min-width:0;"><div class="un" style="font-weight:700;font-size:16px;">${t("s_my_place", { n: myRow.pos })}</div>
         <div class="tiny" style="margin-top:3px;">${ptsWord(myRow.pts)} · ${t("s_tourn_n", { n: myRow.n })}</div>
         <div class="s-me-zone ${inZone ? "in" : ""}">${inZone ? "🔥 " + t("s_in_zone") : t("s_to_zone", { n: gap })}</div></div></div>`;
     } else myCard = `<div class="card s-me"><div class="tiny" style="line-height:1.5;">${me ? t("s_not_yet", { lg }) : t("need_card")}</div></div>`;
-    const lgChips = `<div class="seg s-lg">${tabs.map(x => `<button class="${x.lg === lg ? "active" : ""}" data-act="s-league" data-val="${x.lg}">${t("s_league", { lg: x.lg })} <span class="s-lg-n">${x.rows.length}</span></button>`).join("")}</div>`;
+    const lgChips = `<div class="seg s-lg">${tabs.map(x => `<button class="${x.lg === lg ? "active" : ""}" data-act="s-league" data-val="${x.lg}">${t("s_league", { lg: x.lg })} <span class="s-lg-n">${x.rows.filter(r => !r.off).length}</span></button>`).join("")}</div>`;
     const detail = r => r.list.map(x => `<div class="s-det"><div><b>${esc(x.tt.name)}</b><div class="tiny">${dateFmt(x.tt.date)} · ${t(x.pairs ? "s_place_pairs" : "s_place", { p: x.place, of: x.of })}</div></div>
       <div class="s-calc"><span class="tiny">5 + ${x.beaten}${x.bonus ? " + " + x.bonus : ""} =</span> <b>${x.pts}</b></div></div>`).join("");
     const table = rows.length ? `<table class="tbl s-tbl"><tr><th></th><th>${t("players")}</th><th>${t("s_t_short")}</th><th>${t("s_pts")}</th></tr>
       ${rows.map((r, k) => { const open = state.view.sOpen === r.id, isMe = me && r.id === me.id;
-        return `${k === F && rows.length > F ? `<tr class="s-cut"><td colspan="4"><span>${t("s_final_zone", { n: F })}</span></td></tr>` : ""}
-        <tr class="s-row ${isMe ? "me" : ""} ${r.z ? "z" : ""}" data-act="s-open" data-id="${r.id}">
-          <td><span class="pos-badge ${medalCls(r.pos)}">${r.pos}</span></td>
-          <td class="lb-name"><span class="lb-p">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}</span></td>
+        return `${k === F && actN > F ? `<tr class="s-cut"><td colspan="4"><span>${t("s_final_zone", { n: F })}</span></td></tr>` : ""}${k === actN && r.off ? `<tr class="s-cut s-off-cut"><td colspan="4"><span>${t("s_off_zone")}</span></td></tr>` : ""}
+        <tr class="s-row ${isMe ? "me" : ""} ${r.z ? "z" : ""} ${r.off ? "off" : ""}" data-act="s-open" data-id="${r.id}">
+          <td><span class="pos-badge ${r.off ? "" : medalCls(r.pos)}">${r.off ? "—" : r.pos}</span></td>
+          <td class="lb-name"><span class="lb-p">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}</span>${r.off ? `<div class="tiny s-off-tag">${t("s_off_tag", { d: dateFmt(r.off) })}</div>` : ""}</td>
           <td>${r.n}</td><td class="lb-elo">${r.pts}<span class="s-chev ${open ? "open" : ""}">›</span></td></tr>
         ${open ? `<tr class="s-open-row"><td colspan="4">${detail(r)}<div class="s-det-foot"><span class="tiny">${t("s_total")}</span><b>${ptsWord(r.pts)}</b></div>
-          <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap;"><button class="btn sm ghost" data-act="open-profile" data-id="${r.id}">${t("open_profile_btn")}</button>${isAdmin() ? `<button class="btn sm ghost" data-act="s-out" data-id="${r.id}" data-val="${lg}">${lg === "D" ? "⇧ " + t("s_out_btn_D") : "✕ " + t("s_out_btn", { lg })}</button>` : ""}</div></td></tr>` : ""}`; }).join("")}</table>`
+          <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap;"><button class="btn sm ghost" data-act="open-profile" data-id="${r.id}">${t("open_profile_btn")}</button>${isAdmin() ? `${r.off ? `<button class="btn sm ghost" data-act="s-on" data-id="${r.id}">↩ ${t("s_on_btn")}</button>` : `<button class="btn sm ghost" data-act="s-off" data-id="${r.id}">⏸ ${t("s_off_btn")}</button>`}<button class="btn sm ghost" data-act="s-out" data-id="${r.id}" data-val="${lg}">${lg === "D" ? "⇧ " + t("s_out_btn_D") : "✕ " + t("s_out_btn", { lg })}</button>` : ""}</div></td></tr>` : ""}`; }).join("")}</table>`
       : `<div class="empty" style="padding:22px 6px;"><div class="ic">🏆</div>${started ? t("s_empty_lg", { lg }) : t("s_soon", { d: dateFmt(S.start) })}</div>`;
     const how = state.view.sHow;
     return `<div class="section-head"><h2>${t("season")}</h2></div>
@@ -2225,6 +2235,11 @@ setLang(detectLang(BOOT.tgLang));
         if (a === "s-out") { if (!(await ask(t(lg === "D" ? "s_out_q_D" : "s_out_q", { name: pname(id), lg })))) return; m[id] = today(); state.view.sOpen = null; }
         else delete m[id];
         await discSave({ season_out: all }); toast(t(a === "s-out" ? "s_out_done" : "s_back_done", { name: pname(id), lg })); });
+      else if (a === "s-off" || a === "s-on") on(async () => { const S = curSeason(), all = JSON.parse(JSON.stringify((state.league || {}).season_off || {}));
+        const m = (all[S.n] = all[S.n] || {});
+        if (a === "s-off") { if (!(await ask(t("s_off_q", { name: pname(id), n: S.finalists })))) return; m[id] = today(); state.view.sOpen = null; }
+        else delete m[id];
+        await discSave({ season_off: all }); toast(t(a === "s-off" ? "s_off_done" : "s_on_done", { name: pname(id) })); });
       else if (a === "s-how") on(() => { state.view.sHow = !state.view.sHow; render(); });
       else if (a === "elo-how") on(() => { state.view.eloHow = !state.view.eloHow; render(); });
       else if (a === "lbl-toggle") on(() => { state.view.lblOpen = state.view.lblOpen === id ? null : id; render(); });
