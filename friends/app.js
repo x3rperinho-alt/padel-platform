@@ -442,7 +442,7 @@ const DATA = BOOT.data;
     else if (state.tab==="tournaments") v.innerHTML = viewTournaments();
     else if (state.tab==="stats") v.innerHTML = viewStats();
     else if (state.tab==="profile") v.innerHTML = viewProfileTab();
-    attachHandlers();
+    attachHandlers(); histScroll(v);
     if (state.tab==="bookings" && (state.view.bkMode==="free" || state.view.bkMode==="watch")) courts().bind(v);
     else document.body.classList.remove("ct-noscroll");
   }
@@ -1338,30 +1338,33 @@ const DATA = BOOT.data;
     const isSwiss = isStep(t.format);
     const isTeam = t.format==="roundrobin" && (t.teams||[]).length>=2;
     const parent = linkedParent(t), child = linkedChild(t);
-    const sw = isSwiss ? swissStats(t, stageGames(t)) : null;
-    const own = isSwiss && parent ? swissStats(t, games) : null; // очки только этого этапа (для расшифровки)
-    const standings = isSwiss ? rankedForPrizes(t).map(r => ({ id: r.id, pf: sw.pts[r.id]||0 })) : computeStandings(games);
+    // история: таблица «после раунда N» (по умолчанию — итог/сейчас)
+    const H = fHist(t, games), gH = H.sel ? games.filter(g => g.round <= H.upTo) : games, gP = H.prev != null ? games.filter(g => g.round <= H.prev) : null;
+    const sw = isSwiss ? swissStats(t, H.sel ? linkedGames(t).concat(gH) : stageGames(t)) : null;
+    const own = isSwiss && parent ? swissStats(t, gH) : null; // очки только этого этапа (для расшифровки)
+    const standings = isSwiss ? (H.sel ? swissRankIds(t, linkedGames(t).concat(gH)).map(id => ({ id, pf: sw.pts[id]||0 })) : rankedForPrizes(t).map(r => ({ id: r.id, pf: sw.pts[r.id]||0 }))) : computeStandings(gH);
+    const M = gP ? fMv(isTeam ? teamTable(t, gH).map(r => r.k) : standings.map(x => x.id), fOrder(t, gP, isSwiss, isTeam)) : null;
     const ed = eloDetail(tid, parent ? [parent.id] : []);
     const wlc = {}; // победы-ничьи-поражения; у этапа 2 — вместе с этапом 1
-    (isSwiss ? stageGames(t) : games).forEach(g => { if (g.scoreA==null || g.scoreB==null) return;
+    (isSwiss ? linkedGames(t).concat(gH) : gH).forEach(g => { if (g.scoreA==null || g.scoreB==null) return;
       const rec = p => (wlc[p] = wlc[p]||{w:0,d:0,l:0});
       if (g.scoreA===g.scoreB) { g.teamA.concat(g.teamB).forEach(p => rec(p).d++); return; }
       const win = g.scoreA>g.scoreB ? g.teamA : g.teamB, lose = g.scoreA>g.scoreB ? g.teamB : g.teamA;
       win.forEach(p => rec(p).w++); lose.forEach(p => rec(p).l++); });
     const wl = id => { const r = wlc[id]||{w:0,d:0,l:0}; return `${r.w}-${r.d}-${r.l}`; };
     const dCell = id => (id in ed.delta) ? `<span style="color:${ed.delta[id]>=0?'var(--court)':'var(--danger)'};">${fmtDelta(ed.delta[id])}</span>` : "—";
-    const hasElo = Object.keys(ed.perGame).length > 0;
+    const hasElo = !H.sel && Object.keys(ed.perGame).length > 0; // в истории Эло не показываем: оно за весь турнир
     const standingsRows = isTeam ? `<table class="tbl">
       <tr><th></th><th>Пара</th><th title="победы-ничьи-поражения">W-D-L</th><th>Очки</th><th>+/−</th></tr>
-      ${teamTable(t, games).map((r,i) => `<tr>
-        <td><span class="pos-badge ${r.place===1?'gold':''}">${r.place}</span>${r.tb==="h2h" ? `<div class="tiny" title="место решила личная встреча" style="font-size:10px;white-space:nowrap;">⚔ л/в</div>` : ""}</td>
+      ${teamTable(t, gH).map((r,i) => `<tr>
+        <td><span class="pos-badge ${r.place===1?'gold':''}">${r.place}</span>${fMvHtml(M, r.k)}${r.tb==="h2h" ? `<div class="tiny" title="место решила личная встреча" style="font-size:10px;white-space:nowrap;">⚔ л/в</div>` : ""}</td>
         <td style="white-space:normal;">${pl(r.players[0])}${hasElo ? ` <span class="tiny">${dCell(r.players[0])}</span>` : ""} + ${pl(r.players[1])}${hasElo ? ` <span class="tiny">${dCell(r.players[1])}</span>` : ""}</td>
         <td>${r.w}-${r.d}-${r.l}</td><td class="lb-elo">${r.pts}</td><td class="tiny">${(r.pts-r.pa)>=0?"+":""}${r.pts-r.pa}</td>
       </tr>`).join("")}
     </table><p class="tiny" style="margin:6px 0 0;">При равенстве очков: победы → личные встречи → разница.</p>` : `<table class="tbl">
       <tr><th></th><th>Игрок</th><th>Очки</th><th title="победы-ничьи-поражения">W-D-L</th>${hasElo ? `<th title="изменение Эло за турнир">Эло</th>` : ""}${isSwiss ? `<th title="Buchholz — сумма очков соперников">Bh</th>` : ""}</tr>
       ${standings.map((s,i) => `<tr>
-        <td><span class="pos-badge ${i===0?'gold':''}">${i+1}</span></td>
+        <td><span class="pos-badge ${i===0?'gold':''}">${i+1}</span>${fMvHtml(M, s.id)}</td>
         <td>${pl(s.id)}</td>
         <td><span class="lb-elo">${s.pf}</span>${own ? ` <span class="tiny">(${(sw.pts[s.id]||0)-(own.pts[s.id]||0)}+${own.pts[s.id]||0})</span>` : ""}</td>
         <td>${wl(s.id)}</td>
@@ -1409,6 +1412,7 @@ const DATA = BOOT.data;
           ${Object.keys(ed.perGame).length ? `<button class="btn sm${state.view.eloDetail===tid?' primary':''}" data-act="elo-detail" data-id="${tid}" title="сколько Эло дал каждый матч">Эло</button>` : ""}
           ${canWrite ? `<button class="btn sm" data-act="copy-summary" data-id="${tid}">Итоги в чат</button><button class="btn sm" data-act="table-png" data-id="${tid}">PNG</button>` : ""}
         </div>
+        ${fHistBar(t, H, !finished)}
         <div style="margin-top:6px;">${standingsRows}</div>
         ${Object.keys(ed.perGame).length ? `<p class="tiny" style="margin:6px 0 0;">Эло — изменение за этот турнир по сравнению с рейтингом до его начала${isSwiss ? "; Bh — Buchholz, сумма очков соперников" : ""}${own ? "; в скобках — очки этап 1 + этап 2" : ""}.</p>` : ""}
         ${eloPanel}
@@ -1820,6 +1824,28 @@ const DATA = BOOT.data;
         </div>
       </div>`;
   }
+  // ---------- история таблицы: «как выглядела таблица после раунда N» + стрелки движения мест ----------
+  function fHist(t, games) {
+    const rs = [...new Set(games.filter(g => g.scoreA!=null && g.scoreB!=null).map(g => g.round))].sort((a,b) => a-b), last = rs.length ? rs[rs.length-1] : 0;
+    const v = (state.view.stR || {})[t.id], sel = rs.includes(v) && v !== last ? v : null, upTo = sel || last, i = rs.indexOf(upTo);
+    return { rs, last, sel, upTo, prev: i > 0 ? rs[i-1] : null, show: rs.length >= 2 };
+  }
+  function swissRankIds(t, gl) { const sw = swissStats(t, gl);
+    return Object.keys(sw.gp).filter(id => sw.gp[id] > 0).sort((a,b) => (sw.pts[b]-sw.pts[a]) || ((sw.bh[b]||0)-(sw.bh[a]||0)) || ((sw.wins[b]||0)-(sw.wins[a]||0)) || ((sw.diff[b]||0)-(sw.diff[a]||0))); }
+  function fOrder(t, gl, isSwiss, isTeam) { return isTeam ? teamTable(t, gl).map(r => r.k) : isSwiss ? swissRankIds(t, linkedGames(t).concat(gl)) : computeStandings(gl).map(x => x.id); }
+  function fMv(cur, prev) { if (!prev) return null; const pi = {}; prev.forEach((k,i) => pi[k] = i); const m = {}; cur.forEach((k,i) => { if (k in pi) m[k] = pi[k]-i; }); return m; }
+  const fMvHtml = (M, k) => { const d = M && M[k]; return d ? `<span class="mv ${d>0?"up":"dn"}" title="${d>0?"+":""}${d}">${d>0?"▲":"▼"}${Math.abs(d)}</span>` : ""; };
+  function fHistBar(t, H, live) {
+    if (!H.show) return "";
+    const rs = H.rs, i = rs.indexOf(H.upTo), val = r => r === H.last ? "" : r;
+    const chip = (r, txt, cls) => `<button class="hist-chip ${cls||""} ${r===H.upTo?"active":""}" data-act="st-r" data-id="${t.id}" data-val="${val(r)}">${txt}</button>`;
+    return `<div class="hist"><span class="hist-lbl">Таблица после раунда</span>
+      <div class="hist-row"><button class="hist-arr" data-act="st-r" data-id="${t.id}" data-val="${i>0 ? val(rs[i-1]) : ""}" ${i>0?"":"disabled"}>‹</button>
+      <div class="hist-chips">${rs.slice(0,-1).map(r => chip(r, r)).join("")}${chip(H.last, live ? "Сейчас" : "Итог", "fin")}</div>
+      <button class="hist-arr" data-act="st-r" data-id="${t.id}" data-val="${i<rs.length-1 ? val(rs[i+1]) : ""}" ${i<rs.length-1?"":"disabled"}>›</button></div>
+      ${H.sel ? `<p class="hist-note">Так выглядела таблица после раунда ${H.sel}. Стрелки — как изменились места за этот раунд.</p>` : ""}</div>`;
+  }
+  function histScroll(root) { (root || document).querySelectorAll(".hist-chips").forEach(c => { const a = c.querySelector(".active"); if (a) c.scrollLeft = Math.max(0, a.offsetLeft - c.clientWidth/2 + a.offsetWidth/2); }); }
   function computeStandings(games) {
     const totals = {};
     games.forEach(g => {
@@ -2879,6 +2905,7 @@ const DATA = BOOT.data;
       else if (act==="toggle-form") el.onclick = () => { toggleInArr(state.view.formSel, el.dataset.id); render(); };
       else if (act==="toggle-dyn") el.onclick = () => { toggleInArr(state.view.dynSel, el.dataset.id); render(); };
       else if (act==="live-tab") el.onclick = () => { state.view.liveTab = el.dataset.val; render(); };
+      else if (act==="st-r") el.onclick = () => { const m = Object.assign({}, state.view.stR || {}); if (el.dataset.val === "") delete m[el.dataset.id]; else m[el.dataset.id] = +el.dataset.val; state.view.stR = m; render(); };
       else if (act==="live-round") el.onclick = () => { state.view.liveRound = { tid: el.dataset.id, key: el.dataset.val, n: +el.dataset.n }; state.view.lastScoredGid = null; render();
         if (el.tagName === "BUTTON") { const c = document.querySelector(".rnd-chips"); if (c) c.scrollIntoView({ block: "start", behavior: "smooth" }); } };
       else if (act==="score") {
