@@ -542,12 +542,16 @@ setLang(detectLang(BOOT.tgLang));
   // ---------- итоги турнира: таблица, статистика, раунды по кнопке ----------
   function tournamentResultsHtml(tt, tGames) {
     const tid = tt.id, E = computeElo();
-    const row = {}; const R = id => row[id] = row[id] || { id, pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0 };
-    tGames.forEach(g => { [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([team, own, opp]) => team.forEach(id => { const r = R(id); r.g++; r.pts += own; r.pa += opp; if (own > opp) r.w++; else if (own < opp) r.l++; else r.d++; })); });
-    const eloD = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid).reduce((a, x) => a + x.d, 0);
-    let rows = Object.values(row).sort((a, b) => b.pts - a.pts || b.w - a.w || (b.pts - b.pa) - (a.pts - a.pa));
-    const kq = tt.format === "kotc" ? kotcHtml(tt, tGames, true) : null;
-    if (kq) { const pos = {}; kq.I.order.forEach((o, i) => pos[o.id] = i); rows = rows.slice().sort((a, b) => (pos[a.id] ?? 999) - (pos[b.id] ?? 999)); }
+    // история: таблица «после раунда N» (по умолчанию — итог); статистика и призы ниже — всегда за весь турнир
+    const H = histInfo(tt, tGames), hG = upToG(tGames, H.upTo) || tGames, pG = upToG(tGames, H.prev);
+    const rowsOf = gs => { const row = {}; const R = id => row[id] = row[id] || { id, pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0 };
+      gs.forEach(g => { [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([team, own, opp]) => team.forEach(id => { const r = R(id); r.g++; r.pts += own; r.pa += opp; if (own > opp) r.w++; else if (own < opp) r.l++; else r.d++; })); });
+      let rr = Object.values(row).sort((a, b) => b.pts - a.pts || b.w - a.w || (b.pts - b.pa) - (a.pts - a.pa));
+      if (tt.format === "kotc") { const pos = {}; kotcInfo(tt, gs).order.forEach((o, i) => pos[o.id] = i); rr = rr.slice().sort((a, b) => (pos[a.id] ?? 999) - (pos[b.id] ?? 999)); }
+      return rr; };
+    const eloD = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid && x.g.round <= H.upTo).reduce((a, x) => a + x.d, 0);
+    const rows = rowsOf(hG), M = pG ? mvMap(rows.map(r => r.id), rowsOf(pG).map(r => r.id)) : null;
+    const kq = tt.format === "kotc" ? kotcHtml(tt, hG, true) : null;
     const finished = tt.status === "played" || (tt.date && tt.date < today());
     const roundsOpen = !finished || state.view.roundsOpen === tid;
     const byRound = {}; tGames.forEach(g => (byRound[g.round] = byRound[g.round] || []).push(g));
@@ -563,7 +567,7 @@ setLang(detectLang(BOOT.tgLang));
     if (streak[0] && streak[0].n >= 3) { const st = streak.filter(x => x.n === streak[0].n); if (st.length <= 2) facts.push([t("f_streak"), st.map(x => who(x.id)).join(", "), t("f_streak_sub", { n: st[0].n })]); }
     const clutch = Object.entries(seqOf).map(([id, sq]) => ({ id, n: sq.filter(x => x.d1).length })).sort((a, b) => b.n - a.n);
     if (clutch[0] && clutch[0].n >= 2) { const cl = clutch.filter(x => x.n === clutch[0].n); if (cl.length <= 2) facts.push([t("f_clutch"), cl.map(x => who(x.id)).join(", "), t("f_clutch_sub", { n: cl[0].n })]); }
-    const maxG = Math.max(0, ...rows.map(x => x.g)), wall = rows.filter(x => x.g >= Math.max(2, Math.ceil(maxG * 0.6)) && (!TM.length || tKey(x.id).split("|")[0] === x.id)).sort((a, b) => a.pa / a.g - b.pa / b.g)[0];
+    const allRows = rowsOf(tGames), maxG = Math.max(0, ...allRows.map(x => x.g)), wall = allRows.filter(x => x.g >= Math.max(2, Math.ceil(maxG * 0.6)) && (!TM.length || tKey(x.id).split("|")[0] === x.id)).sort((a, b) => a.pa / a.g - b.pa / b.g)[0];
     if (wall) facts.push([t("f_wall"), TM.length ? who(tKey(wall.id)) : pl(wall.id), t("f_wall_sub", { n: (wall.pa / wall.g).toFixed(1) })]);
     const pairs = {}; tGames.forEach(g => [[g.teamA, g.scoreA - g.scoreB], [g.teamB, g.scoreB - g.scoreA]].forEach(([tm, df]) => { const k = tm.slice().sort().join("|"); const q = pairs[k] = pairs[k] || { ids: tm, n: 0, df: 0 }; q.n++; q.df += df; }));
     const bp = Object.values(pairs).filter(x => x.n >= 2).sort((a, b) => b.df / b.n - a.df / a.n)[0];
@@ -589,11 +593,11 @@ setLang(detectLang(BOOT.tgLang));
       ${(() => { state._rtab = ttTab(tid, "t", ["t", "r", "z"]); return tTabs(tid, [["t", t("tt_tab_table")], ["r", t("tt_tab_rounds")], ...(hasRaffle(tt) || canEditT(tt) ? [["z", "🎲 " + t("tt_tab_raffle")]] : [])], state._rtab); })()}
       ${state._rtab === "r" ? rKeys.map(r => `<h3 style="margin:16px 0 8px;">${t("round").charAt(0).toUpperCase() + t("round").slice(1)} ${r}</h3>${byRound[r].sort((a, b) => (a.court || 0) - (b.court || 0)).map(match).join("")}`).join("")
         : state._rtab === "z" ? raffleTabHtml(tt) : `
-      ${isTeamF(tt.format) && teamsFor(tt).length ? `<div class="card"><h3>${t("standings")}</h3>${standingsHtml(tt, tGames)}</div>` : ""}
+      ${isTeamF(tt.format) && teamsFor(tt).length ? `<div class="card"><h3>${t("standings")}</h3>${histBar(tt, H, false)}${standingsHtml(tt, hG, pG)}</div>` : ""}
       ${kq ? kq.finCard : ""}
-      ${isTeamF(tt.format) ? "" : `<div class="card"><h3>${t("standings")}</h3>
+      ${isTeamF(tt.format) ? "" : `<div class="card"><h3>${t("standings")}</h3>${histBar(tt, H, false)}
         <table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th><th>Elo</th></tr>
-        ${rows.map((r, i) => { const d = eloD(r.id); return `<tr class="${meCls(r.id)}"><td><span class="pos-badge ${medal(i)}">${i + 1}</span></td>
+        ${rows.map((r, i) => { const d = eloD(r.id); return `<tr class="${meCls(r.id)}"><td><span class="pos-badge ${medal(i)}">${i + 1}</span>${mvHtml(M, r.id)}</td>
           <td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${r.id}">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}</span></td>
           <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${r.pts - r.pa >= 0 ? "+" : ""}${r.pts - r.pa}</td>
           <td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${d >= 0 ? "+" : ""}${Math.round(d)}</td></tr>`; }).join("")}
@@ -602,7 +606,7 @@ setLang(detectLang(BOOT.tgLang));
       ${facts.length ? `<div class="card"><h3>${t("t_stats")}</h3><div class="facts">${facts.map(([k, who, sub]) => `<div class="fact"><div class="tiny">${k}</div><div class="fact-who">${who}</div><div class="fact-sub">${sub}</div></div>`).join("")}</div></div>` : ""}
       ${isAdmin() && finished ? announceCardHtml(tt, tGames) : ""}
       ${tPartners(tt).includes("lupadel") && !hasRaffle(tt) ? partnerHtml("prizes", tt.id) : ""}
-      ${splitCardHtml(tt, rows.map(r => r.id))}`}`;
+      ${splitCardHtml(tt, allRows.map(r => r.id))}`}`;
   }
   // ---------- факты для объявления после турнира (видит только админ, текст можно зачитать) ----------
   function announceFacts(tt, tGames) {
@@ -1032,26 +1036,53 @@ setLang(detectLang(BOOT.tgLang));
     } catch (e) { err(e); }
   }
   // таблица: личная / по парам / места плей-офф
-  function standingsHtml(tt, games) {
-    const sg = games.filter(scoredG), E = computeElo(), tid = tt.id;
+  // ---------- история таблицы: «как выглядела таблица после раунда N» + стрелки движения мест ----------
+  const scoredRounds = games => [...new Set(games.filter(scoredG).map(g => g.round))].sort((a, b) => a - b);
+  function histInfo(tt, games) {
+    const rs = scoredRounds(games), last = rs.length ? rs[rs.length - 1] : 0, v = (state.view.stR || {})[tt.id];
+    const sel = rs.includes(v) && v !== last ? v : null, upTo = sel || last, i = rs.indexOf(upTo);
+    return { rs, last, sel, upTo, prev: i > 0 ? rs[i - 1] : null, show: rs.length >= 2 };
+  }
+  const upToG = (games, r) => (r == null ? null : games.filter(g => g.round <= r));
+  const histLbl = (tt, r) => (tt.format === "kotc" && r > (tt.rounds || 10) ? "Ф" + (r - (tt.rounds || 10)) : String(r));
+  function histBar(tt, H, live) {
+    if (!H.show) return "";
+    const tid = tt.id, rs = H.rs, i = rs.indexOf(H.upTo), val = r => (r === H.last ? "" : r);
+    const chip = (r, txt, cls) => `<button class="hist-chip ${cls || ""} ${r === H.upTo ? "active" : ""}" data-act="st-r" data-id="${tid}" data-val="${val(r)}">${txt}</button>`;
+    return `<div class="hist" role="group" aria-label="${t("hist_lbl")}"><span class="hist-lbl">${t("hist_lbl")}</span>
+      <div class="hist-row"><button class="hist-arr" data-act="st-r" data-id="${tid}" data-val="${i > 0 ? val(rs[i - 1]) : ""}" ${i > 0 ? "" : "disabled"} aria-label="‹">‹</button>
+      <div class="hist-chips">${rs.slice(0, -1).map(r => chip(r, histLbl(tt, r))).join("")}${chip(H.last, t(live ? "hist_now" : "hist_final"), "fin")}</div>
+      <button class="hist-arr" data-act="st-r" data-id="${tid}" data-val="${i < rs.length - 1 ? val(rs[i + 1]) : ""}" ${i < rs.length - 1 ? "" : "disabled"} aria-label="›">›</button></div>
+      ${H.sel ? `<p class="hist-note">${t("hist_note", { r: histLbl(tt, H.sel), n: histLbl(tt, H.last) })}</p>` : ""}</div>`;
+  }
+  function mvMap(cur, prev) { if (!prev) return null; const pi = {}; prev.forEach((k, i) => (pi[k] = i)); const m = {}; cur.forEach((k, i) => { if (k in pi) m[k] = pi[k] - i; }); return m; }
+  const mvHtml = (M, k) => { const d = M && M[k]; return d ? `<span class="mv ${d > 0 ? "up" : "dn"}" title="${d > 0 ? "+" : ""}${d}">${d > 0 ? "▲" : "▼"}${Math.abs(d)}</span>` : ""; };
+  function histScroll(root) { (root || document).querySelectorAll(".hist-chips").forEach(c => { const a = c.querySelector(".active"); if (a) c.scrollLeft = Math.max(0, a.offsetLeft - c.clientWidth / 2 + a.offsetWidth / 2); }); }
+
+  function standingsHtml(tt, games, prevGames) {
+    const sg = games.filter(scoredG), E = computeElo(), tid = tt.id, maxR = Math.max(0, ...sg.map(g => g.round));
+    const psg = prevGames ? prevGames.filter(scoredG) : null;
     const EX = subExcl(tt), exSort = (arr, key) => arr.filter(x => !EX.has(key(x))).concat(arr.filter(x => EX.has(key(x)))); // без места — в конец таблицы
     if (tt.format === "kotc") {
-      const { I, finCard, courtsCard } = kotcHtml(tt, games, false, true), eloK = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid).reduce((a, x) => a + x.d, 0);
+      const { I, finCard, courtsCard } = kotcHtml(tt, games, false, true), eloK = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid && x.g.round <= maxR).reduce((a, x) => a + x.d, 0);
+      const ordK = exSort(I.order, o => o.id), M = psg ? mvMap(ordK.map(o => o.id), exSort(kotcInfo(tt, prevGames).order, o => o.id).map(o => o.id)) : null;
       return finCard + courtsCard + `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("court")}</th><th>KotC</th><th>W-L</th><th>Elo</th></tr>
-        ${exSort(I.order, o => o.id).map((o, i, arr) => { const r = I.K[o.id] || { pts: 0, w: 0, l: 0, g: 0 }, d = eloK(o.id), c = I.courtOfP[o.id], x = EX.has(o.id), pos = x ? 0 : arr.filter((q, k) => k <= i && !EX.has(q.id)).length; return `<tr class="${meCls(o.id)} ${x ? "sub-out" : ""}"><td><span class="pos-badge ${x ? "" : medalCls(pos)}">${x ? "—" : pos}</span></td>
+        ${ordK.map((o, i, arr) => { const r = I.K[o.id] || { pts: 0, w: 0, l: 0, g: 0 }, d = eloK(o.id), c = I.courtOfP[o.id], x = EX.has(o.id), pos = x ? 0 : arr.filter((q, k) => k <= i && !EX.has(q.id)).length; return `<tr class="${meCls(o.id)} ${x ? "sub-out" : ""}"><td><span class="pos-badge ${x ? "" : medalCls(pos)}">${x ? "—" : pos}</span>${mvHtml(M, o.id)}</td>
           <td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${o.id}">${avatarHtml(o.id, 28)}<span class="plink">${esc(pname(o.id))}</span>${lblHtml(o.id)}${subTag(tt, o.id)}</span></td>
           <td>${c ? (c === 1 ? "👑" : c) : "—"}</td><td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}</td><td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${r.g ? (d >= 0 ? "+" : "") + Math.round(d) : "—"}</td></tr>`; }).join("")}</table>`;
     }
     const teams = teamsFor(tt, sg), diff = r => `${r.pts - r.pa >= 0 ? "+" : ""}${r.pts - r.pa}`;
     if (isTeamF(tt.format) && teams.length) {
-      const rows = tt.format === "playoff" ? playoffPlaces(teams, sg) : teamTable(teams, sg);
+      const tblT = gs => (tt.format === "playoff" ? playoffPlaces(teams, gs) : teamTable(teams, gs)), tk = r => r.players.slice().sort().join("|");
+      const rows = tblT(sg), M = psg ? mvMap(rows.map(tk), tblT(psg).map(tk)) : null;
       return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("team_col")}</th>${tt.format === "playoff" ? "" : `<th>${t("pts")}</th>`}<th>W-L</th><th>${t("diff")}</th></tr>
-        ${rows.map((r, i) => `<tr><td><span class="pos-badge ${medalCls(tt.format === "playoff" ? r.place : i + 1)}">${tt.format === "playoff" ? (r.place || "–") : i + 1}</span></td><td class="lb-name team-cell">${pairName(r.players)}</td>${tt.format === "playoff" ? "" : `<td class="lb-elo">${r.pts}</td>`}<td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td></tr>`).join("")}</table>`;
+        ${rows.map((r, i) => `<tr><td><span class="pos-badge ${medalCls(tt.format === "playoff" ? r.place : i + 1)}">${tt.format === "playoff" ? (r.place || "–") : i + 1}</span>${tt.format === "playoff" ? "" : mvHtml(M, tk(r))}</td><td class="lb-name team-cell">${pairName(r.players)}</td>${tt.format === "playoff" ? "" : `<td class="lb-elo">${r.pts}</td>`}<td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td></tr>`).join("")}</table>`;
     }
     const ids = tt.participantIds && tt.participantIds.length ? tt.participantIds : [...new Set(games.flatMap(g => g.teamA.concat(g.teamB)))];
-    const eloD = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid).reduce((a, x) => a + x.d, 0);
+    const eloD = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid && x.g.round <= maxR).reduce((a, x) => a + x.d, 0);
+    const ordP = exSort(playerTable(ids, sg), r => r.id), M = psg ? mvMap(ordP.map(r => r.id), exSort(playerTable(ids, psg), r => r.id).map(r => r.id)) : null;
     return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th><th>Elo</th></tr>
-      ${exSort(playerTable(ids, sg), r => r.id).map((r, i, arr) => { const d = eloD(r.id), x = EX.has(r.id), pos = x ? 0 : arr.filter((q, k) => k <= i && !EX.has(q.id)).length; return `<tr class="${meCls(r.id)} ${x ? "sub-out" : ""}"><td><span class="pos-badge ${r.pts && !x ? medalCls(pos) : ""}">${x ? "—" : pos}</span></td>
+      ${ordP.map((r, i, arr) => { const d = eloD(r.id), x = EX.has(r.id), pos = x ? 0 : arr.filter((q, k) => k <= i && !EX.has(q.id)).length; return `<tr class="${meCls(r.id)} ${x ? "sub-out" : ""}"><td><span class="pos-badge ${r.pts && !x ? medalCls(pos) : ""}">${x ? "—" : pos}</span>${mvHtml(M, r.id)}</td>
         <td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${r.id}">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}${subTag(tt, r.id)}</span></td>
         <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td>
         <td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${r.g ? (d >= 0 ? "+" : "") + Math.round(d) : "—"}</td></tr>`; }).join("")}</table>`;
@@ -1111,7 +1142,8 @@ setLang(detectLang(BOOT.tgLang));
         ${!fix && games.some(g => !scoredG(g)) ? `<button class="btn sm ghost" data-act="sub-open" data-id="${tid}">⇄ ${t("sub_btn")}</button>` : ""}
         <button class="btn sm ghost danger" data-act="round-del" data-id="${tid}" data-val="${cur}">🗑 ${t("round_del", { n: rLbl(cur) })}</button></div>` : "";
     const allDone = games.length && games.every(scoredG);
-    const tableCard = () => `<div class="card live-tbl"><h3>${t("standings")}${desk ? ` <span class="tiny">${t("scored_n", { a: nScored, b: games.length })}</span>` : ""}</h3>${nScored ? "" : `<p class="tiny">${t("no_scores_yet")}</p>`}${standingsHtml(tt, games)}</div>`;
+    const tableCard = () => { const H = histInfo(tt, games), fin = tt.status === "played";
+      return `<div class="card live-tbl"><h3>${t("standings")}${desk ? ` <span class="tiny">${t("scored_n", { a: nScored, b: games.length })}</span>` : ""}</h3>${nScored ? "" : `<p class="tiny">${t("no_scores_yet")}</p>`}${histBar(tt, H, !fin)}${standingsHtml(tt, H.show ? upToG(games, H.upTo) : games, H.show ? upToG(games, H.prev) : null)}</div>`; };
     const finishCard = edit ? (fix
       ? `<div class="card"><button class="btn primary block" data-act="fix-done">${t("fix_done")}</button></div>`
       : `<div class="card live-end"><div class="row"><span class="tiny">${t("scored_n", { a: nScored, b: games.length })}</span>${nScored ? "" : `<button class="btn ghost sm danger" data-act="live-cancel" data-id="${tid}">${t("cancel_start")}</button>`}</div>
@@ -2087,7 +2119,7 @@ setLang(detectLang(BOOT.tgLang));
     const labels = { games: G.label(), tournaments: t("tournaments"), season: t("season"), rating: t("rating"), admin: t("admin"), profile: t("profile") };
     document.querySelectorAll("nav.tabs button .lbl").forEach(l => l.textContent = labels[l.parentElement.dataset.tab]);
     v.dataset.tab = state.view.t && (state.tab === "tournaments" || state.tab === "games") ? "t" : state.tab;
-    updateNavAvatar(); updateNavBadges(); bind(v); fitHero(v);
+    updateNavAvatar(); updateNavBadges(); bind(v); fitHero(v); histScroll(v);
     if (keep) { const box = v.querySelector(`.match[data-gid="${keep.gid}"]`); if (box) { let dirty = false;
       keep.vals.forEach(([sd, val, auto]) => { const x = box.querySelector(`input.sc-in[data-side="${sd}"]`); if (!x) return; if (x.value !== val) { x.value = val; dirty = true; if (auto) x.dataset.auto = auto; } });
       if (dirty) markOk(box, false, true); const f = box.querySelector(`input.sc-in[data-side="${keep.side}"]`); if (f) { f.dataset.nosel = "1"; f.focus({ preventScroll: true }); delete f.dataset.nosel; } } }
@@ -2235,6 +2267,7 @@ setLang(detectLang(BOOT.tgLang));
         if (a === "s-out") { if (!(await ask(t(lg === "D" ? "s_out_q_D" : "s_out_q", { name: pname(id), lg })))) return; m[id] = today(); state.view.sOpen = null; }
         else delete m[id];
         await discSave({ season_out: all }); toast(t(a === "s-out" ? "s_out_done" : "s_back_done", { name: pname(id), lg })); });
+      else if (a === "st-r") on(() => { const m = { ...(state.view.stR || {}) }; if (el.dataset.val === "") delete m[id]; else m[id] = +el.dataset.val; state.view.stR = m; render(); });
       else if (a === "s-off" || a === "s-on") on(async () => { const S = curSeason(), all = JSON.parse(JSON.stringify((state.league || {}).season_off || {}));
         const m = (all[S.n] = all[S.n] || {});
         if (a === "s-off") { if (!(await ask(t("s_off_q", { name: pname(id), n: S.finalists })))) return; m[id] = today(); state.view.sOpen = null; }
