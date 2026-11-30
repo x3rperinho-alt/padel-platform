@@ -1834,7 +1834,7 @@ const DATA = BOOT.data;
     return Object.keys(sw.gp).filter(id => sw.gp[id] > 0).sort((a,b) => (sw.pts[b]-sw.pts[a]) || ((sw.bh[b]||0)-(sw.bh[a]||0)) || ((sw.wins[b]||0)-(sw.wins[a]||0)) || ((sw.diff[b]||0)-(sw.diff[a]||0))); }
   function fOrder(t, gl, isSwiss, isTeam) { return isTeam ? teamTable(t, gl).map(r => r.k) : isSwiss ? swissRankIds(t, linkedGames(t).concat(gl)) : computeStandings(gl).map(x => x.id); }
   function fMv(cur, prev) { if (!prev) return null; const pi = {}; prev.forEach((k,i) => pi[k] = i); const m = {}; cur.forEach((k,i) => { if (k in pi) m[k] = pi[k]-i; }); return m; }
-  const fMvHtml = (M, k) => { const d = M && M[k]; return d ? `<span class="mv ${d>0?"up":"dn"}" title="${d>0?"+":""}${d}">${d>0?"▲":"▼"}${Math.abs(d)}</span>` : ""; };
+  const fMvHtml = () => ""; // стрелки движения мест убраны по просьбе
   function fHistBar(t, H, live) {
     if (!H.show) return "";
     const rs = H.rs, i = rs.indexOf(H.upTo), val = r => r === H.last ? "" : r;
@@ -1843,7 +1843,7 @@ const DATA = BOOT.data;
       <div class="hist-row"><button class="hist-arr" data-act="st-r" data-id="${t.id}" data-val="${i>0 ? val(rs[i-1]) : ""}" ${i>0?"":"disabled"}>‹</button>
       <div class="hist-chips">${rs.slice(0,-1).map(r => chip(r, r)).join("")}${chip(H.last, live ? "Сейчас" : "Итог", "fin")}</div>
       <button class="hist-arr" data-act="st-r" data-id="${t.id}" data-val="${i<rs.length-1 ? val(rs[i+1]) : ""}" ${i<rs.length-1?"":"disabled"}>›</button></div>
-      ${H.sel ? `<p class="hist-note">Так выглядела таблица после раунда ${H.sel}. Стрелки — как изменились места за этот раунд.</p>` : ""}</div>`;
+      ${H.sel ? `<p class="hist-note">Так выглядела таблица после раунда ${H.sel}.</p>` : ""}</div>`;
   }
   function histScroll(root) { (root || document).querySelectorAll(".hist-chips").forEach(c => { const a = c.querySelector(".active"); if (a) c.scrollLeft = Math.max(0, a.offsetLeft - c.clientWidth/2 + a.offsetWidth/2); }); }
   function computeStandings(games) {
