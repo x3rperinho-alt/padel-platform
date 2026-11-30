@@ -271,6 +271,15 @@ header.top .meta:has(#homeBtn:not([hidden])) .who { display: none; }
 .s-calc { white-space: nowrap; } .s-calc b { color: var(--court); font-size: 15px; }
 .s-det-foot { display: flex; justify-content: space-between; align-items: center; padding-top: 8px; } .s-det-foot b { color: var(--court); }
 .s-how-body { margin-top: 12px; }
+.s-how { padding: 12px 14px; border-color: rgba(255,122,26,.3); background: linear-gradient(150deg, rgba(255,122,26,.09), rgba(255,255,255,.02)); }
+.s-how-btn { width: 100%; display: flex; align-items: center; gap: 12px; background: none; border: 0; padding: 0; color: var(--ink); text-align: left; cursor: pointer; font: inherit; -webkit-tap-highlight-color: transparent; }
+.s-how-ic { flex: none; width: 36px; height: 36px; border-radius: 11px; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 17px; color: var(--court); background: rgba(255,122,26,.15); border: 1px solid rgba(255,122,26,.4); }
+.s-how-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.s-how-txt b { font-size: 15px; font-weight: 700; }
+.s-how-mini { font-size: 12px; line-height: 1.4; color: var(--ink-3); }
+.s-how-mini i { font-style: normal; font-weight: 700; font-size: 11px; color: var(--court); }
+.s-how-btn .chev { flex: none; font-size: 22px; color: var(--court); transition: transform .15s; }
+.s-how.open .s-how-btn .chev { transform: rotate(90deg); }
 .s-rule { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 14px; }
 .s-rule b { flex: none; min-width: 92px; color: var(--court); font-size: 15px; }
 .s-ex { display: grid; gap: 6px; }
@@ -897,6 +906,8 @@ html[data-theme="light"] .hist-chip, html[data-theme="light"] .hist-arr { border
 html[data-theme="light"] .hist-chip.active { background: var(--court); border-color: var(--court); color: #fff; }
 html[data-theme="light"] .mv.up { color: #16A34A; }
 html[data-theme="light"] .mv.dn { color: #DC2626; }
+html[data-theme="light"] .s-how { background: linear-gradient(150deg, rgba(242,106,12,.08), rgba(255,255,255,.6)); border-color: rgba(242,106,12,.28); }
+html[data-theme="light"] .s-how-ic { background: rgba(242,106,12,.1); border-color: rgba(242,106,12,.35); }
 /* ===== светлая тема ===== */
 /* сгенерировано из тёмных правил + ручные правки ниже */
 html[data-theme="light"] .lvb { border-radius: 8px; color: var(--ink); background: rgba(255,255,255,0.87); border: 1px solid rgba(40,30,20,0.156); box-shadow: inset 0 1px 0 rgba(255,255,255,.1); }

@@ -1056,7 +1056,7 @@ setLang(detectLang(BOOT.tgLang));
       ${H.sel ? `<p class="hist-note">${t("hist_note", { r: histLbl(tt, H.sel), n: histLbl(tt, H.last) })}</p>` : ""}</div>`;
   }
   function mvMap(cur, prev) { if (!prev) return null; const pi = {}; prev.forEach((k, i) => (pi[k] = i)); const m = {}; cur.forEach((k, i) => { if (k in pi) m[k] = pi[k] - i; }); return m; }
-  const mvHtml = (M, k) => { const d = M && M[k]; return d ? `<span class="mv ${d > 0 ? "up" : "dn"}" title="${d > 0 ? "+" : ""}${d}">${d > 0 ? "▲" : "▼"}${Math.abs(d)}</span>` : ""; };
+  const mvHtml = () => ""; // стрелки движения мест убраны по просьбе
   function histScroll(root) { (root || document).querySelectorAll(".hist-chips").forEach(c => { const a = c.querySelector(".active"); if (a) c.scrollLeft = Math.max(0, a.offsetLeft - c.clientWidth / 2 + a.offsetWidth / 2); }); }
 
   function standingsHtml(tt, games, prevGames) {
@@ -1533,10 +1533,7 @@ setLang(detectLang(BOOT.tgLang));
           <div><b class="un">${t("s_top", { n: F })}</b><span class="tiny">${t("s_to_final")}</span></div>
         </div>
       </div>
-      ${lgChips}
-      ${myCard}
-      <div class="card">${table}${isAdmin() && Object.keys(seasonOut(S, lg)).length ? `<div class="s-out-list"><div class="tiny" style="margin-bottom:6px;">${t("s_out_title", { lg })}</div>${Object.entries(seasonOut(S, lg)).map(([pid, d]) => `<div class="row s-out-row"><span class="lb-p">${avatarHtml(pid, 24)}<span>${esc(pname(pid))}</span><span class="tiny">${t("s_out_since", { d: dateFmt(d) })}</span></span><button class="btn sm ghost" data-act="s-back" data-id="${pid}" data-val="${lg}">↩ ${t("s_back")}</button></div>`).join("")}</div>` : ""}</div>
-      <div class="card s-how"><button class="rounds-toggle ${how ? "open" : ""}" data-act="s-how" style="margin:0;">${t("s_how")}<span class="chev">›</span></button>
+      <div class="card s-how ${how ? "open" : ""}"><button class="s-how-btn" data-act="s-how"><span class="s-how-ic un">?</span><span class="s-how-txt"><b>${t("s_how")}</b><span class="s-how-mini"><i class="un">+5</i> ${t("s_m1")} · <i class="un">+1</i> ${t("s_m2")} · <i class="un">+10/6/3</i> ${t("s_m3")}</span></span><span class="chev">›</span></button>
         ${how ? `<div class="s-how-body">
           <div class="s-rule"><b class="un">+5</b><span>${t("s_r1")}</span></div>
           <div class="s-rule"><b class="un">+1</b><span>${t("s_r2")}</span></div>
@@ -1547,7 +1544,10 @@ setLang(detectLang(BOOT.tgLang));
           <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_final_note", { n: F, d: dateFmt(S.end) })}</p>
           <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_after_note")}</p>
           <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_tie_note")}</p>
-        </div>` : ""}</div>`;
+        </div>` : ""}</div>
+      ${lgChips}
+      ${myCard}
+      <div class="card">${table}${isAdmin() && Object.keys(seasonOut(S, lg)).length ? `<div class="s-out-list"><div class="tiny" style="margin-bottom:6px;">${t("s_out_title", { lg })}</div>${Object.entries(seasonOut(S, lg)).map(([pid, d]) => `<div class="row s-out-row"><span class="lb-p">${avatarHtml(pid, 24)}<span>${esc(pname(pid))}</span><span class="tiny">${t("s_out_since", { d: dateFmt(d) })}</span></span><button class="btn sm ghost" data-act="s-back" data-id="${pid}" data-val="${lg}">↩ ${t("s_back")}</button></div>`).join("")}</div>` : ""}</div>`;
   }
   // ---------- секретные номинации (видит только админ) ----------
   function nominationsHtml() {
