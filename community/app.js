@@ -1393,7 +1393,7 @@ setLang(detectLang(BOOT.tgLang));
   const curSeason = () => SEASONS.find(s => today() <= s.end) || SEASONS[SEASONS.length - 1];
   const LEAGUES = ["D", "C"];
   // лига турнира: вручную из настроек или по уровню допуска
-  // "split" — смешанный турнир (D+ / C−): каждый игрок получает очки в своей лиге (лигу игрока назначает админ, по умолчанию — по уровню)
+  // "split" — смешанный турнир (D+ / C−): место и очки — по общей таблице турнира, а идут они в лигу игрока (лигу назначает админ, по умолчанию — по уровню)
   const tLeague = tt => { const v = tt.s.season_league; if (v === "none" || isGameT(tt) || isTestT(tt)) return null; if (LEAGUES.includes(v) || v === "split") return v;
     const lo = tt.s.level_min != null ? +tt.s.level_min : null, hi = tt.s.level_max != null ? +tt.s.level_max : null;
     if (lo != null && hi != null && lo < 2.5 && hi >= 2.5 && hi < 3.5) return "split";
@@ -1473,8 +1473,9 @@ setLang(detectLang(BOOT.tgLang));
     const by = {}, out = seasonOut(season, lg), off = seasonOff(season);
     ts.forEach(tt => { let only = null;
       if (tLeague(tt) === "split") { const ids = [...new Set(tGamesOf(tt.id).filter(scoredG).flatMap(g => g.teamA.concat(g.teamB)))]; only = new Set(ids.filter(id => splitLg(tt, id) === lg)); if (!only.size) return; }
-      const pl = tournamentPlaces(tt, only); if (!pl) return;
-      Object.entries(pl).forEach(([id, r]) => { if (out[id] || (off[id] && tt.date >= off[id])) return; const x = by[id] = by[id] || { id, pts: 0, n: 0, wins: 0, pod: 0, list: [] }; x.pts += r.pts; x.n++; if (r.place === 1) x.wins++; if (r.place <= 3) x.pod++; x.list.push({ tt, ...r }); }); });
+      // место, «обошёл» и бонус за топ-3 — по общей таблице турнира; в смешанном турнире очки игрока идут только в его лигу
+      const pl = tournamentPlaces(tt); if (!pl) return;
+      Object.entries(pl).forEach(([id, r]) => { if (only && !only.has(id)) return; if (out[id] || (off[id] && tt.date >= off[id])) return; const x = by[id] = by[id] || { id, pts: 0, n: 0, wins: 0, pod: 0, list: [] }; x.pts += r.pts; x.n++; if (r.place === 1) x.wins++; if (r.place <= 3) x.pod++; x.list.push({ tt, ...r }); }); });
     const all = Object.values(by).sort((a, b) => b.pts - a.pts || b.wins - a.wins || b.pod - a.pod || pname(a.id).localeCompare(pname(b.id)));
     // снятые с гонки — внизу отдельным блоком: места и зону финала считаем только среди остальных
     const act = all.filter(r => !off[r.id]), gone = all.filter(r => off[r.id]);
