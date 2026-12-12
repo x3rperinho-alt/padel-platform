@@ -2,7 +2,7 @@
 import { CONFIG } from "./config.js";
 import { createDb } from "./db.js";
 import { bootstrap, saveCache } from "./auth.js";
-import { americanoSchedule, americanoNext, teamNextRound, defaultAmericanoRounds, mexicanoRound, swissRound, kotcRound, kotcFinal, balanceTeams, roundRobinSchedule, playerTable, teamTable, playoffFirst, playoffNext, playoffPlaces, isBracket } from "./engine.js";
+import { courtMix, americanoSchedule, americanoNext, teamNextRound, defaultAmericanoRounds, mexicanoRound, swissRound, kotcRound, kotcFinal, balanceTeams, roundRobinSchedule, playerTable, teamTable, playoffFirst, playoffNext, playoffPlaces, isBracket } from "./engine.js";
 import { t, setLang, getLang, detectLang, LANGS, dateFmt, quiz, quizLevel, quizElo } from "./i18n.js";
 import { createGames, timeRangeHtml, shiftEnd } from "./games.js";
 
@@ -876,6 +876,9 @@ setLang(detectLang(BOOT.tgLang));
   const fmtName = tt => t(fmtKey(tt));
   const isKf = f => f === "kotc" || f === "kotc_am";
   const posOf = g => { const m = /-c(\d+)$/.exec(g.id || ""); return m ? +m[1] : (g.court || 1); };
+  // форматы, где корт ничего не значит по правилам — матчи раскидываем по кортам (Король корта и плей-офф не трогаем)
+  const MIX_F = ["americano", "team_americano", "roundrobin"];
+  const mixHist = gs => gs.filter(g => g.label !== "kf").map(g => ({ ids: g.teamA.concat(g.teamB), slot: posOf(g) - 1, round: g.round }));
   // final: true — King of the Court + финал американо на 4 (старые турниры KotC — с финалом), false — чистый King of the Court
   const kotcCfg = tt => ({ final: true, final_target: 32, carry: 1, ...((tt.s && tt.s.kotc) || {}) });
   // своё число очков для отдельного раунда (s.rt = { "5": 15 }), иначе общее для турнира / финала
@@ -1025,6 +1028,7 @@ setLang(detectLang(BOOT.tgLang));
     else if (r.format === "playoff") rounds = [playoffFirst(r.teams.list.slice().sort((a, b) => S(b[0]) + S(b[1]) - S(a[0]) - S(a[1])))];
     else rounds = (roundRobinSchedule(r.teams.list, r.courts, r.rounds) || []).map(rd => rd.map(M));
     if (!rounds.length || !rounds[0] || !rounds[0].length) { toast(t("run_need_n", { n: 4 })); return; }
+    if (MIX_F.includes(r.format)) rounds = courtMix(rounds);
     const games = []; rounds.forEach((rd, i) => rd.forEach((m, c) => games.push({ id: gameId(tt.id, i + 1, c + 1), tournamentId: tt.id, round: i + 1, ...courtOf(r.courtNums, c + 1), teamA: m.teamA, teamB: m.teamB, scoreA: null, scoreB: null, label: m.label })));
     const team = isTeamF(r.format), kAm = r.format === "kotc_am", fmt = isKf(r.format) ? "kotc" : r.format;
     try {
@@ -1237,8 +1241,9 @@ setLang(detectLang(BOOT.tgLang));
       }
     }
     const sm = subMap(tt, maxR + 1), ids2 = [...new Set(ids.map(sm))];
-    const ms = tt.format === "mexicano" ? mexicanoRound(ids2, gs, courts, S) : tt.format === "kotc" ? kotcRound(ids2, gs.filter(g => g.round === maxR).sort((a, b) => posOf(a) - posOf(b)), courts) : swissRound(ids2, gs, courts, S, 2);
+    let ms = tt.format === "mexicano" ? mexicanoRound(ids2, gs, courts, S) : tt.format === "kotc" ? kotcRound(ids2, gs.filter(g => g.round === maxR).sort((a, b) => posOf(a) - posOf(b)), courts) : swissRound(ids2, gs, courts, S, 2);
     if (!ms || !ms.length) return;
+    if (tt.format !== "kotc") ms = courtMix([ms], mixHist(gs))[0];
     const r = maxR + 1, rows = ms.map(([a, b], i) => ({ id: freshGameId(tid, r, i + 1), tournamentId: tid, round: r, ...courtOf(tt.s.court_nums, i + 1), teamA: a.map(sm), teamB: b.map(sm), scoreA: null, scoreB: null, label: null }));
     // состав турнира не трогаем: выбывшие остаются в таблице со своими очками, расстановка идёт по заменам (ids2)
     const addIds = ids2.filter(x => !ids.includes(x));
@@ -1248,8 +1253,9 @@ setLang(detectLang(BOOT.tgLang));
   async function addRound(tid) {
     const tt = byId(state.tournaments, tid); if (!tt) return; const gs = tGamesOf(tid), maxR = gs.length ? Math.max(...gs.map(g => g.round)) : 0, courts = tt.courts || 2;
     const sm = subMap(tt, maxR + 1), ms0 = tt.format === "americano" ? americanoNext([...new Set((tt.participantIds || []).map(sm))], gs, courts) : teamNextRound(teamsFor(tt, gs).map(tm => tm.map(sm)), gs, courts);
-    const ms = ms0 && ms0.map(([a, b]) => [a.map(sm), b.map(sm)]);
+    let ms = ms0 && ms0.map(([a, b]) => [a.map(sm), b.map(sm)]);
     if (!ms || !ms.length) { toast(t("round_add_fail")); return; }
+    ms = courtMix([ms], mixHist(gs))[0];
     const r = maxR + 1, rows = ms.map(([a, b], i) => ({ id: freshGameId(tid, r, i + 1), tournamentId: tid, round: r, ...courtOf(tt.s.court_nums, i + 1), teamA: a, teamB: b, scoreA: null, scoreB: null, label: null }));
     try { await db.saveGames(rows); if (r > (tt.rounds || 0)) await db.saveTournament(tRow(tt, { rounds: r })); state.view.liveRound = r; await reload(); toast(t("round_ready", { n: r })); } catch (e) { err(e); }
   }

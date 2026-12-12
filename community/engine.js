@@ -114,6 +114,50 @@ export function americanoSchedule(ids, rounds, courts) {
 // следующий раунд американо с учётом уже созданных матчей (кнопка «+ раунд»)
 export function americanoNext(ids, games, courts) { const r = americanoOpt(ids, 1, courts, games || []); return r ? r[0] : null; }
 
+// ---------- корты: каждый как можно больше играет на разных кортах ----------
+// Меняет только номер корта у матчей внутри раунда (кто с кем играет — не трогаем).
+// rounds — раунды по порядку, в каждом матчи ({teamA, teamB} или [[a,b],[c,d]]); hist — уже созданные матчи турнира: {ids, slot, round}.
+// Раскладка подбирается «отжигом» по всему расписанию: у каждого игрока корты — поровну, и как можно реже один и тот же корт два раунда подряд.
+// Раунд из k матчей занимает первые k кортов (как и раньше).
+const mPlayers = m => (m.teamA ? m.teamA.concat(m.teamB) : m.flat());
+export function courtMix(rounds, hist) {
+  if (!rounds || !rounds.length) return rounds;
+  const R = rounds.length, WC = 10, WR = 14, last0 = {}, base = {};
+  const lastR = (hist || []).reduce((mx, g) => Math.max(mx, g.round || 0), 0);
+  (hist || []).forEach(g => g.ids.forEach(id => { (base[id] = base[id] || {})[g.slot] = (base[id][g.slot] || 0) + 1; if ((g.round || 0) === lastR) last0[id] = g.slot; }));
+  const pl = rounds.map(rd => rd.map(mPlayers));
+  const run = shuffle => {
+    const ord = rounds.map(rd => rd.map((_, i) => i)), cnt = {}, pos = rounds.map(() => ({}));
+    const C = (id, s) => (cnt[id] && cnt[id][s]) || 0, add = (id, s, d) => { (cnt[id] = cnt[id] || {})[s] = C(id, s) + d; };
+    Object.keys(base).forEach(id => Object.keys(base[id]).forEach(s => add(id, +s, base[id][s])));
+    const posAt = (r, id) => (r < 0 ? last0[id] : pos[r][id]);
+    rounds.forEach((rd, r) => { if (shuffle) ord[r].sort(() => Math.random() - .5); ord[r].forEach((m, s) => pl[r][m].forEach(id => { add(id, s, 1); pos[r][id] = s; })); });
+    const repAround = (r, id) => { const s = pos[r][id]; let c = 0; if (posAt(r - 1, id) === s) c++; if (r + 1 < R && pos[r + 1][id] === s) c++; return c; };
+    const iters = Math.min(150000, 1500 * R * Math.max(2, rounds[0].length));
+    let T = 30; const k = Math.pow(0.02 / T, 1 / iters);
+    for (let it = 0; it < iters; it++, T *= k) {
+      const r = (Math.random() * R) | 0, n = ord[r].length; if (n < 2) continue;
+      const s1 = (Math.random() * n) | 0; let s2 = (Math.random() * (n - 1)) | 0; if (s2 >= s1) s2++;
+      const A = pl[r][ord[r][s1]], B = pl[r][ord[r][s2]];
+      let d = 0;
+      A.forEach(id => { const a = C(id, s1), b = C(id, s2); d += WC * ((a - 1) ** 2 - a * a + (b + 1) ** 2 - b * b); add(id, s1, -1); add(id, s2, 1); });
+      B.forEach(id => { const a = C(id, s2), b = C(id, s1); d += WC * ((a - 1) ** 2 - a * a + (b + 1) ** 2 - b * b); add(id, s2, -1); add(id, s1, 1); });
+      let rb = 0; A.concat(B).forEach(id => { rb += repAround(r, id); });
+      A.forEach(id => { pos[r][id] = s2; }); B.forEach(id => { pos[r][id] = s1; });
+      let ra = 0; A.concat(B).forEach(id => { ra += repAround(r, id); });
+      d += WR * (ra - rb);
+      if (d <= 0 || Math.random() < Math.exp(-d / T)) { const t = ord[r][s1]; ord[r][s1] = ord[r][s2]; ord[r][s2] = t; }
+      else { A.forEach(id => { pos[r][id] = s1; add(id, s2, -1); add(id, s1, 1); }); B.forEach(id => { pos[r][id] = s2; add(id, s1, -1); add(id, s2, 1); }); }
+    }
+    // итоговая стоимость
+    let cost = 0; Object.keys(cnt).forEach(id => Object.keys(cnt[id]).forEach(s => { cost += WC * cnt[id][s] ** 2; }));
+    rounds.forEach((_, r) => Object.keys(pos[r]).forEach(id => { if (posAt(r - 1, id) === pos[r][id]) cost += WR; }));
+    return { ord, cost };
+  };
+  let best = null; for (let t = 0; t < 3; t++) { const x = run(t > 0); if (!best || x.cost < best.cost) best = x; }
+  return rounds.map((rd, r) => best.ord[r].map(m => rd[m]));
+}
+
 // ---------- кто отдыхает в раунде: меньше всего отдыхал → играет ----------
 function pickActive(ids, games, need) {
   const gp = {}; ids.forEach(id => (gp[id] = 0));
