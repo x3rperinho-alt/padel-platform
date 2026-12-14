@@ -167,13 +167,34 @@ function pickActive(ids, games, need) {
 }
 
 // ---------- личная таблица ----------
+// Порядок во всех форматах: очки → победы → личные встречи (победы, затем разница между собой) → Бухгольц → разница.
+// Бухгольц (сумма очков соперников) считается всегда; showBh — равенство по очкам и победам, только тогда его показываем.
+function rankRows(rows, oppKeys, keyOf) {
+  const by = {}; rows.forEach(r => (by[keyOf(r)] = r));
+  rows.forEach(r => { r.bh = oppKeys(r).reduce((a, k) => a + (by[k] ? by[k].pts : 0), 0); r.hw = 0; r.hd = 0; r.showBh = false; });
+  const base = (a, b) => b.pts - a.pts || b.w - a.w, srt = rows.slice().sort((a, b) => base(a, b) || (b.pts - b.pa) - (a.pts - a.pa)), out = [];
+  for (let i = 0; i < srt.length; ) {
+    let j = i; while (j + 1 < srt.length && !base(srt[i], srt[j + 1])) j++;
+    const grp = srt.slice(i, j + 1);
+    if (grp.length > 1) {
+      const ks = new Set(grp.map(keyOf));
+      grp.forEach(r => { r.showBh = true; Object.entries(r.h2h).forEach(([k, v]) => { if (ks.has(k)) { r.hw += v.w; r.hd += v.diff; } }); });
+      grp.sort((a, b) => b.hw - a.hw || b.hd - a.hd || b.bh - a.bh || (b.pts - b.pa) - (a.pts - a.pa));
+    }
+    out.push(...grp); i = j + 1;
+  }
+  out.forEach(r => { r.key = [r.pts, r.w, r.hw, r.hd, r.bh, r.pts - r.pa].join(); });
+  return out;
+}
+const h2hAdd = (r, k, own, opp) => { const h = r.h2h[k] || (r.h2h[k] = { w: 0, diff: 0 }); if (own > opp) h.w++; h.diff += own - opp; };
 export function playerTable(ids, games) {
-  const row = {}; const R = id => (row[id] = row[id] || { id, pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0 });
+  const row = {}; const R = id => (row[id] = row[id] || { id, pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0, h2h: {}, opps: [] });
   ids.forEach(R);
-  games.filter(scored).forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, own, opp]) => tm.forEach(id => {
+  games.filter(scored).forEach(g => [[g.teamA, g.teamB, g.scoreA, g.scoreB], [g.teamB, g.teamA, g.scoreB, g.scoreA]].forEach(([tm, op, own, opp]) => tm.forEach(id => {
     const r = R(id); r.g++; r.pts += own; r.pa += opp; if (own > opp) r.w++; else if (own < opp) r.l++; else r.d++;
+    op.forEach(o => { h2hAdd(r, o, own, opp); r.opps.push(o); });
   })));
-  return Object.values(row).sort((a, b) => b.pts - a.pts || b.w - a.w || (b.pts - b.pa) - (a.pts - a.pa));
+  return rankRows(Object.values(row), r => r.opps, r => r.id);
 }
 
 // ---------- Мексикано: 1-й раунд по силе, дальше по таблице; в четвёрке 1+4 против 2+3 ----------
@@ -286,13 +307,14 @@ export function teamNextRound(teams, games, courts) {
   return best;
 }
 export function teamTable(teams, games) {
-  const key = tm => tm.slice().sort().join("|");
-  const map = {}; teams.forEach(tm => (map[key(tm)] = { players: tm.slice(), pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0 }));
-  games.filter(scored).forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, own, opp]) => {
-    const r = map[key(tm)] || (map[key(tm)] = { players: tm.slice(), pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0 });
+  const key = tm => tm.slice().sort().join("|"), mk = tm => ({ players: tm.slice(), pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0, h2h: {}, opps: [] });
+  const map = {}; teams.forEach(tm => (map[key(tm)] = mk(tm)));
+  games.filter(scored).forEach(g => [[g.teamA, g.teamB, g.scoreA, g.scoreB], [g.teamB, g.teamA, g.scoreB, g.scoreA]].forEach(([tm, op, own, opp]) => {
+    const r = map[key(tm)] || (map[key(tm)] = mk(tm));
     r.g++; r.pts += own; r.pa += opp; if (own > opp) r.w++; else if (own < opp) r.l++; else r.d++;
+    h2hAdd(r, key(op), own, opp); r.opps.push(key(op));
   }));
-  return Object.values(map).sort((a, b) => b.pts - a.pts || b.w - a.w || (b.pts - b.pa) - (a.pts - a.pa));
+  return rankRows(Object.values(map), r => r.opps, r => key(r.players));
 }
 
 // ---------- плей-офф: 2/4/8/16 пар, посев по силе (1 — последняя, 2 — предпоследняя…), матч за 3-е место ----------

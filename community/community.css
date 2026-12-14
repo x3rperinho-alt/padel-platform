@@ -1134,3 +1134,4 @@ html[data-theme="light"] .live-grid .match:focus-within { border-color: rgba(255
 html[data-theme="light"] .test-tag { color: #1F6FB2; background: rgba(31,111,178,.08); border-color: rgba(31,111,178,.4); }
 html[data-theme="light"] .tf-test { border-color: rgba(31,111,178,.35); }
 html[data-theme="light"] .s-out-list { border-top-color: rgba(40,30,20,.14); }
+.tb-note{margin:6px 0 0;opacity:.75}

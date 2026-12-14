@@ -143,7 +143,9 @@ setLang(detectLang(BOOT.tgLang));
     const tst = testIds();
     return state.games.filter(g => !tst.has(g.tournamentId)).sort((a, b) => (tOrder[a.tournamentId] || 0) - (tOrder[b.tournamentId] || 0) || a.round - b.round || (a.court || 0) - (b.court || 0));
   }
-  function computeElo() {
+  // Эло пересчитывается один раз за перерисовку экрана, а не в каждом блоке заново
+  let _inR = false; function computeElo() { return _inR ? Enow() : computeElo0(); }
+  function computeElo0() {
     const r = {}, tp = {}, st = {}, seq = {}, adj = {};
     state.players.forEach(p => { r[p.id] = p.eloStart || 1500; tp[p.id] = new Set(); st[p.id] = { g: 0, w: 0, l: 0, d: 0 }; });
     // ручные правки админа: «после турнира X Эло игрока = N»
@@ -292,7 +294,7 @@ setLang(detectLang(BOOT.tgLang));
   const myReg = tid => { const me = myPlayer(); return me ? regsOf(tid).find(r => r.playerId === me.id) : null; };
   // подходит ли турнир по уровню текущему игроку (null — уровень ещё не подтверждён)
   // текущий уровень игрока = текущее Эло / 1000 (с учётом турниров и правок админа); кеш сбрасывается на каждом render()
-  let _EC = null; const Enow = () => _EC || (_EC = computeElo());
+  let _EC = null; const Enow = () => _EC || (_EC = computeElo0());
   const lvNow = pOrId => { const p = typeof pOrId === "string" ? byId(state.players, pOrId) : pOrId; if (!p || (p.level == null && p.levelStatus !== "ok")) return p ? p.level : null; const r = Enow().ratings[p.id]; return r != null ? Math.round(r) / 1000 : p.level; };
   const fitsLevel = tt => { const me = myPlayer(); if (!me || me.level == null || me.levelStatus !== "ok") return null; const lv = lvNow(me);
     const a = tt.s.level_min, b = tt.s.level_max; return (a == null || lv >= +a) && (b == null || lv <= +b); };
@@ -544,13 +546,12 @@ setLang(detectLang(BOOT.tgLang));
     const tid = tt.id, E = computeElo();
     // история: таблица «после раунда N» (по умолчанию — итог); статистика и призы ниже — всегда за весь турнир
     const H = histInfo(tt, tGames), hG = upToG(tGames, H.upTo) || tGames, pG = upToG(tGames, H.prev);
-    const rowsOf = gs => { const row = {}; const R = id => row[id] = row[id] || { id, pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0 };
-      gs.forEach(g => { [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([team, own, opp]) => team.forEach(id => { const r = R(id); r.g++; r.pts += own; r.pa += opp; if (own > opp) r.w++; else if (own < opp) r.l++; else r.d++; })); });
-      let rr = Object.values(row).sort((a, b) => b.pts - a.pts || b.w - a.w || (b.pts - b.pa) - (a.pts - a.pa));
+    const rowsOf = gs => { const sg = gs.filter(scoredG); // очки → победы → личные встречи → Бухгольц (как в живой таблице)
+      let rr = playerTable([...new Set(sg.flatMap(g => g.teamA.concat(g.teamB)))], sg);
       if (tt.format === "kotc") { const pos = {}; kotcInfo(tt, gs).order.forEach((o, i) => pos[o.id] = i); rr = rr.slice().sort((a, b) => (pos[a.id] ?? 999) - (pos[b.id] ?? 999)); }
       return rr; };
     const eloD = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid && x.g.round <= H.upTo).reduce((a, x) => a + x.d, 0);
-    const rows = rowsOf(hG), M = pG ? mvMap(rows.map(r => r.id), rowsOf(pG).map(r => r.id)) : null;
+    const rows = rowsOf(hG), M = pG ? mvMap(rows.map(r => r.id), rowsOf(pG).map(r => r.id)) : null, bhR = tt.format !== "kotc" && rows.some(r => r.showBh);
     const kq = tt.format === "kotc" ? kotcHtml(tt, hG, true) : null;
     const finished = tt.status === "played" || (tt.date && tt.date < today());
     const roundsOpen = !finished || state.view.roundsOpen === tid;
@@ -596,12 +597,12 @@ setLang(detectLang(BOOT.tgLang));
       ${isTeamF(tt.format) && teamsFor(tt).length ? `<div class="card"><h3>${t("standings")}</h3>${histBar(tt, H, false)}${standingsHtml(tt, hG, pG)}</div>` : ""}
       ${kq ? kq.finCard : ""}
       ${isTeamF(tt.format) ? "" : `<div class="card"><h3>${t("standings")}</h3>${histBar(tt, H, false)}
-        <table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th><th>Elo</th></tr>
+        <table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th>${bhR ? `<th title="${esc(t("bh_title"))}">Bh</th>` : ""}<th>Elo</th></tr>
         ${rows.map((r, i) => { const d = eloD(r.id); return `<tr class="${meCls(r.id)}"><td><span class="pos-badge ${medal(i)}">${i + 1}</span>${mvHtml(M, r.id)}</td>
           <td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${r.id}">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}</span></td>
-          <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${r.pts - r.pa >= 0 ? "+" : ""}${r.pts - r.pa}</td>
+          <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${r.pts - r.pa >= 0 ? "+" : ""}${r.pts - r.pa}</td>${bhR ? `<td class="tiny" style="font-size:13px;">${r.showBh ? r.bh : ""}</td>` : ""}
           <td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${d >= 0 ? "+" : ""}${Math.round(d)}</td></tr>`; }).join("")}
-        </table></div>`}
+        </table>${bhR ? `<p class="tiny tb-note">${t("tb_note")}</p>` : ""}</div>`}
       ${prizeWinnersHtml(tt)}
       ${facts.length ? `<div class="card"><h3>${t("t_stats")}</h3><div class="facts">${facts.map(([k, who, sub]) => `<div class="fact"><div class="tiny">${k}</div><div class="fact-who">${who}</div><div class="fact-sub">${sub}</div></div>`).join("")}</div></div>` : ""}
       ${isAdmin() && finished ? announceCardHtml(tt, tGames) : ""}
@@ -624,7 +625,8 @@ setLang(detectLang(BOOT.tgLang));
       if (tt.format !== "playoff" && tr[1]) { const gap = tr[0].pts - tr[1].pts; L.push(["📏", gap === 0 ? t("af_gap0") : t("af_gap", { n: gap, who: P(tr[1].players) })]); } }
     const ids = [...new Set(gs.flatMap(g => g.teamA.concat(g.teamB)))], R = {}; ids.forEach(id => R[id] = { id, pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0, seq: [] });
     gs.forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, own, opp]) => tm.forEach(id => { const r = R[id]; r.g++; r.pts += own; r.pa += opp; const res = own > opp ? "w" : own < opp ? "l" : "d"; r[res]++; r.seq.push(res); })));
-    const rows = Object.values(R).sort((a, b) => b.pts - a.pts || b.w - a.w || (b.pts - b.pa) - (a.pts - a.pa));
+    const ordI = {}; playerTable(ids, gs).forEach((r, i) => (ordI[r.id] = i)); // тот же порядок, что в таблице (с личными встречами и Бухгольцем)
+    const rows = Object.values(R).sort((a, b) => ordI[a.id] - ordI[b.id]);
     if (!team) { const top3 = rows.slice(0, 3);
       L.push(["🏆", t("af_winner", { who: N(top3[0].id), pts: top3[0].pts, w: top3[0].w, l: top3[0].l })]);
       if (top3[1]) { const gap = top3[0].pts - top3[1].pts; L.push(["📏", gap === 0 ? t("af_gap0") : t("af_gap", { n: gap, who: N(top3[1].id) })]); }
@@ -1078,18 +1080,19 @@ setLang(detectLang(BOOT.tgLang));
     const teams = teamsFor(tt, sg), diff = r => `${r.pts - r.pa >= 0 ? "+" : ""}${r.pts - r.pa}`;
     if (isTeamF(tt.format) && teams.length) {
       const tblT = gs => (tt.format === "playoff" ? playoffPlaces(teams, gs) : teamTable(teams, gs)), tk = r => r.players.slice().sort().join("|");
-      const rows = tblT(sg), M = psg ? mvMap(rows.map(tk), tblT(psg).map(tk)) : null;
-      return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("team_col")}</th>${tt.format === "playoff" ? "" : `<th>${t("pts")}</th>`}<th>W-L</th><th>${t("diff")}</th></tr>
-        ${rows.map((r, i) => `<tr><td><span class="pos-badge ${medalCls(tt.format === "playoff" ? r.place : i + 1)}">${tt.format === "playoff" ? (r.place || "–") : i + 1}</span>${tt.format === "playoff" ? "" : mvHtml(M, tk(r))}</td><td class="lb-name team-cell">${pairName(r.players)}</td>${tt.format === "playoff" ? "" : `<td class="lb-elo">${r.pts}</td>`}<td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td></tr>`).join("")}</table>`;
+      const rows = tblT(sg), M = psg ? mvMap(rows.map(tk), tblT(psg).map(tk)) : null, bhT = tt.format !== "playoff" && rows.some(r => r.showBh);
+      return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("team_col")}</th>${tt.format === "playoff" ? "" : `<th>${t("pts")}</th>`}<th>W-L</th><th>${t("diff")}</th>${bhT ? `<th title="${esc(t("bh_title"))}">Bh</th>` : ""}</tr>
+        ${rows.map((r, i) => `<tr><td><span class="pos-badge ${medalCls(tt.format === "playoff" ? r.place : i + 1)}">${tt.format === "playoff" ? (r.place || "–") : i + 1}</span>${tt.format === "playoff" ? "" : mvHtml(M, tk(r))}</td><td class="lb-name team-cell">${pairName(r.players)}</td>${tt.format === "playoff" ? "" : `<td class="lb-elo">${r.pts}</td>`}<td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td>${bhT ? `<td class="tiny" style="font-size:13px;">${r.showBh ? r.bh : ""}</td>` : ""}</tr>`).join("")}</table>${bhT ? `<p class="tiny tb-note">${t("tb_note")}</p>` : ""}`;
     }
     const ids = tt.participantIds && tt.participantIds.length ? tt.participantIds : [...new Set(games.flatMap(g => g.teamA.concat(g.teamB)))];
     const eloD = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid && x.g.round <= maxR).reduce((a, x) => a + x.d, 0);
     const ordP = exSort(playerTable(ids, sg), r => r.id), M = psg ? mvMap(ordP.map(r => r.id), exSort(playerTable(ids, psg), r => r.id).map(r => r.id)) : null;
-    return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th><th>Elo</th></tr>
+    const bhP = ordP.some(r => r.showBh && r.g); // Бухгольц виден только при равенстве очков и побед
+    return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th>${bhP ? `<th title="${esc(t("bh_title"))}">Bh</th>` : ""}<th>Elo</th></tr>
       ${ordP.map((r, i, arr) => { const d = eloD(r.id), x = EX.has(r.id), pos = x ? 0 : arr.filter((q, k) => k <= i && !EX.has(q.id)).length; return `<tr class="${meCls(r.id)} ${x ? "sub-out" : ""}"><td><span class="pos-badge ${r.pts && !x ? medalCls(pos) : ""}">${x ? "—" : pos}</span>${mvHtml(M, r.id)}</td>
         <td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${r.id}">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}${subTag(tt, r.id)}</span></td>
-        <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td>
-        <td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${r.g ? (d >= 0 ? "+" : "") + Math.round(d) : "—"}</td></tr>`; }).join("")}</table>`;
+        <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td>${bhP ? `<td class="tiny" style="font-size:13px;">${r.showBh && r.g ? r.bh : ""}</td>` : ""}
+        <td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${r.g ? (d >= 0 ? "+" : "") + Math.round(d) : "—"}</td></tr>`; }).join("")}</table>${bhP ? `<p class="tiny tb-note">${t("tb_note")}</p>` : ""}`;
   }
   // широкий экран с мышкой (Mac/ПК): матчи сеткой + таблица сбоку, ввод с клавиатуры
   const DESK_MQ = window.matchMedia ? matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)") : null;
@@ -1454,10 +1457,10 @@ setLang(detectLang(BOOT.tgLang));
     else if (isTeamF(tt.format) && teams.length) {
       unitPairs = true;
       rows = (tt.format === "playoff" ? playoffPlaces(teams, sg).map(r => ({ ids: r.players, key: [r.place || 99, -r.out, -r.pts].join() }))
-        : teamTable(teams, sg).map(r => ({ ids: r.players, key: [r.pts, r.w, r.pts - r.pa].join() }))).filter(r => r.ids.length);
+        : teamTable(teams, sg).map(r => ({ ids: r.players, key: r.key }))).filter(r => r.ids.length);
     } else {
       const ids = [...new Set(sg.flatMap(g => g.teamA.concat(g.teamB)))];
-      rows = playerTable(ids, sg).filter(r => r.g > 0).map(r => ({ ids: [r.id], key: [r.pts, r.w, r.pts - r.pa].join() }));
+      rows = playerTable(ids, sg).filter(r => r.g > 0).map(r => ({ ids: [r.id], key: r.key }));
     }
     if (only) rows = rows.map(r => ({ ...r, ids: r.ids.filter(id => only.has(id)) })).filter(r => r.ids.length);
     const ex = subExcl(tt); if (ex.size) rows = rows.map(r => ({ ...r, ids: r.ids.filter(id => !ex.has(id)) })).filter(r => r.ids.length);
@@ -2107,7 +2110,8 @@ setLang(detectLang(BOOT.tgLang));
   const G = createGames({ state, db, esc, isField, toast, err, render: () => render(), reload: () => reload(), myPlayer, isAdmin, computeElo, eloExpect, ELO, letter, levelBadge, letterClass, avatarHtml, pname, pl,
     lvNow, fmtLv, today, uid, CLUBS, LV_G, lvLetters, setLvLetters, rangeLabel, regsOf, ask, byId, gameId, newFtour, regErrMsg });
 
-  function render() { _EC = null; _DISC = null; pendingRender = false;
+  function render() { _inR = true; try { render0(); } finally { _inR = false; } }
+  function render0() { _EC = null; _DISC = null; pendingRender = false;
     const v = document.getElementById("view");
     // если экран перерисовался, пока вводили счёт, — вернуть курсор и ещё не сохранённые цифры (ввод с компьютера быстрый)
     const ae0 = document.activeElement, keep = ae0 && ae0.classList && ae0.classList.contains("sc-in") && v.contains(ae0) ? { gid: ae0.dataset.gid, side: ae0.dataset.side,
@@ -2390,10 +2394,14 @@ setLang(detectLang(BOOT.tgLang));
     // счёт: при «сумме очков» второе число подставляется само; сохраняем, когда поле теряет фокус или Enter
     v.querySelectorAll("input.sc-in").forEach(inp => {
       const box = inp.closest(".match"), other = () => box.querySelector(`input.sc-in[data-side="${inp.dataset.side === "A" ? "B" : "A"}"]`);
-      inp.oninput = () => { const g = byId(state.games, inp.dataset.gid), tt = g && byId(state.tournaments, g.tournamentId), sc = (tt && tt.scoring) || {};
-        const tgt = g && tt ? rTarget(tt, g) : null;
-        delete inp.dataset.auto; markOk(box, false, true); if (!g || !sumMode(tt, g) || !tgt || inp.value === "") return; const o = other();
-        if (o.value === "" || o.dataset.auto) { const val = tgt - Math.round(+inp.value); if (val >= 0) { o.value = val; o.dataset.auto = "1"; } } };
+      inp.dataset.prev = inp.value;
+      inp.oninput = e => { const g = byId(state.games, inp.dataset.gid), tt = g && byId(state.tournaments, g.tournamentId);
+        const tgt = g && tt ? rTarget(tt, g) : null, prev = inp.dataset.prev || ""; inp.dataset.prev = inp.value;
+        // стирание (Backspace) не подставляет второе число: иначе 14 → 1 сразу ставило 20 и так по кругу
+        const del = (e && e.inputType ? e.inputType.startsWith("delete") : false) || inp.value.length < prev.length;
+        delete inp.dataset.auto; markOk(box, false, true); if (!g || !sumMode(tt, g) || !tgt) return; const o = other();
+        if (del || inp.value === "") { if (o.dataset.auto) { o.value = ""; delete o.dataset.auto; o.dataset.prev = ""; } return; }
+        if (o.value === "" || o.dataset.auto) { const val = tgt - Math.round(+inp.value); if (val >= 0) { o.value = val; o.dataset.auto = "1"; o.dataset.prev = String(val); } else if (o.dataset.auto) { o.value = ""; delete o.dataset.auto; } } };
       // переход между полями одного матча ничего не сохраняет (иначе уходит промежуточный счёт вроде автоподставленного 12:7);
       // ушли из матча — проверка в focusout ниже, ✓/Enter — явное сохранение
       inp.onchange = () => setTimeout(() => { if (document.activeElement === inp) saveScoreFrom(box); }, 0);
