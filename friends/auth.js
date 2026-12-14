@@ -46,26 +46,49 @@ function inviteScreen(db, user) {
   });
 }
 
+// Кэш последних данных на устройстве: приложение открывается сразу, а свежие данные подтягиваются следом.
+const CACHE_KEY = () => "fr_cache_v1:" + location.pathname;
+export function saveCache(tgId, user, data) {
+  if (!tgId || !user || !data) return;
+  try { localStorage.setItem(CACHE_KEY(), JSON.stringify({ tgId, user, data, at: Date.now() })); } catch (e) {}
+}
+function readCache(tgId) {
+  try { const c = JSON.parse(localStorage.getItem(CACHE_KEY()) || "null");
+    if (c && c.tgId === tgId && c.user && c.user.role && c.data && Date.now() - c.at < 14 * 864e5) return c; } catch (e) {}
+  return null;
+}
+
 export async function bootstrap(db) {
-  screen(`<p class="tiny">Загрузка…</p>`);
-  // 1) Telegram Mini App
   const tg = window.Telegram && window.Telegram.WebApp;
+  const tgUser = tg && tg.initData && tg.initDataUnsafe && tg.initDataUnsafe.user, tgId = tgUser ? tgUser.id : null;
   if (tg && tg.initData) {
     try { tg.ready(); tg.expand(); } catch (e) {}
     // свайп вниз по странице не должен сворачивать мини-приложение — пусть он просто листает интерфейс
     try { if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (e) {}
-    try { await db.signInTelegram(tg.initData); }
-    catch (e) { screen(`<h3>Не удалось войти через Telegram</h3><p class="tiny">${esc(e.message)}</p><p class="tiny">Попробуйте открыть приложение заново из бота.</p>`); throw e; }
   }
-  // 2) сессия (сохранённая или только что полученная)
-  let s = await db.session();
-  if (!s) s = await loginScreen(db);
-  await db.ensureProfile();
-  // 3) членство в лиге
-  let user = await db.me();
-  while (!user || !user.role) { await inviteScreen(db, user || {}); user = await db.me(); }
-  // 4) данные
-  screen(`<p class="tiny">Загружаю данные лиги…</p>`);
-  const data = await db.loadAll();
-  return { user, data };
+  // полный путь: вход → профиль и членство → данные (данные грузятся параллельно с проверкой профиля)
+  const full = async (quiet) => {
+    if (tg && tg.initData) {
+      // уже есть живая сессия этого же Telegram-аккаунта — не ждём вход заново, обновляем его в фоне
+      const s0 = await db.session().catch(() => null);
+      const same = s0 && tgId && s0.user && s0.user.email === `tg${tgId}@telegram.local`;
+      if (same) db.signInTelegram(tg.initData).catch(() => {});
+      else { try { await db.signInTelegram(tg.initData); }
+        catch (e) { if (!quiet) screen(`<h3>Не удалось войти через Telegram</h3><p class="tiny">${esc(e.message)}</p><p class="tiny">Попробуйте открыть приложение заново из бота.</p>`); throw e; } }
+    }
+    let s = await db.session();
+    if (!s) { if (quiet) return null; s = await loginScreen(db); }
+    const dataP = db.loadAll().catch(() => null);
+    let [user] = await Promise.all([db.me(), db.ensureProfile()]);
+    let joined = false;
+    if (!user || !user.role) { if (quiet) return null; while (!user || !user.role) { await inviteScreen(db, user || {}); user = await db.me(); } joined = true; }
+    const data = (!joined && (await dataP)) || await db.loadAll(); // только что вступил — до этого данные лиги были закрыты
+    saveCache(tgId, user, data);
+    return { user, data };
+  };
+  const cached = tgId ? readCache(tgId) : null;
+  if (cached) return { user: cached.user, data: cached.data, tgId, fresh: full(true).catch(e => { console.error(e); return null; }) };
+  screen(`<p class="tiny">Загрузка…</p>`);
+  const r = await full();
+  return { ...r, tgId, fresh: null };
 }

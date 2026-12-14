@@ -1,6 +1,6 @@
 import { createDb } from "./db.js";
 import { CONFIG } from "./config.js";
-import { bootstrap } from "./auth.js";
+import { bootstrap, saveCache } from "./auth.js";
 import { createCourts } from "./courts.js";
 
 const db = createDb(CONFIG);
@@ -34,7 +34,9 @@ const DATA = BOOT.data;
 
   let art = null;         // artifact capability namespace (null = cannot publish from this view)
   let canWrite = false;   // flips on when the capability resolves, off on not_writer
-  let dirty = false, saving = false, saveTimer = null;
+  let dirty = false, saving = false, saveTimer = null, editGen = 0, saveAgain = false;
+  let TT = new Map(); // кэш таблиц турниров: сбрасывается при каждой перерисовке и правке
+  let waitFresh = !!BOOT.fresh; // открылись из кэша и ждём свежие данные
   let userCap = null, editorId = null;
   const profileCache = {};
   // ---------------- log ----------------
@@ -76,6 +78,7 @@ const DATA = BOOT.data;
   function updateSyncLabel() {
     const el = document.getElementById("syncStatus");
     if (saving) { setSync("сохраняю…"); if (el) el.dataset.state = "saving"; }
+    else if (waitFresh) { setSync("обновляю…"); if (el) el.dataset.state = "saving"; }
     else if (!canWrite) { setSync("просмотр"); if (el) el.dataset.state = "view"; }
     else if (dirty) { setSync("не сохранено"); if (el) el.dataset.state = "dirty"; }
     else { setSync("сохранено"); if (el) el.dataset.state = "saved"; }
@@ -83,25 +86,27 @@ const DATA = BOOT.data;
     if (btn) btn.style.display = (canWrite && dirty && !saving) ? "inline-block" : "none";
   }
   function commit(delayMs) {
-    dirty = true; updateSyncLabel();
+    dirty = true; editGen++; TT = new Map(); updateSyncLabel();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, delayMs == null ? 1500 : Math.min(delayMs, 1500));
   }
   async function saveNow() {
     clearTimeout(saveTimer);
-    if (!canWrite || saving || !dirty) return;
-    saving = true; updateSyncLabel();
-    const logsToSend = pendingLogs; pendingLogs = [];
+    if (saving) { saveAgain = true; return; } // идёт сохранение — повторим сразу после него, иначе правка теряется
+    if (!canWrite || !dirty) return;
+    saving = true; saveAgain = false; updateSyncLabel();
+    const logsToSend = pendingLogs, gen = editGen; pendingLogs = [];
     try {
       await db.sync(state, logsToSend);
-      dirty = false;
+      // пока сохраняли, могли ввести ещё счёт: тогда остаёмся «не сохранено» и сразу дописываем
+      dirty = editGen !== gen; if (dirty) saveAgain = true; else cacheNow();
     } catch (e) {
-      pendingLogs = logsToSend.concat(pendingLogs);
+      pendingLogs = logsToSend.concat(pendingLogs); saveAgain = false;
       const msg = String(e && e.message || e);
       if (/row-level security|permission|42501/i.test(msg)) { canWrite = false; toast("У вас только просмотр — изменения не сохраняются"); dirty = false; }
       else { toast("Не удалось сохранить, попробую ещё раз"); saveTimer = setTimeout(saveNow, 6000); }
       console.error("sync failed", e);
-    } finally { saving = false; updateSyncLabel(); }
+    } finally { saving = false; updateSyncLabel(); if (saveAgain && dirty && canWrite) { saveAgain = false; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 300); } }
   }
   // идёт ввод в поле — экран не перерисовываем (иначе пропадает набранный счёт и прыгает клавиатура)
   const typing = () => { const el = document.activeElement; return !!el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !["checkbox","radio","file","button"].includes(el.type))); };
@@ -115,11 +120,15 @@ const DATA = BOOT.data;
   async function reloadFromDb() {
     if (typing()) { pendingReload = true; return; }
     if (dirty || saving) { reloadTimer = setTimeout(reloadFromDb, 2000); return; } // свои несохранённые правки важнее
+    const gen0 = editGen;
     try {
       const d = await db.loadAll();
+      // пока грузили, ввели счёт или идёт сохранение — свежие правки важнее: перечитаем позже
+      if (editGen !== gen0 || dirty || saving) { clearTimeout(reloadTimer); reloadTimer = setTimeout(reloadFromDb, 1500); return; }
       state.players = d.players; state.clubs = d.clubs; state.bookings = d.bookings;
       state.tournaments = d.tournaments.slice().sort((a,b)=>(a.seq||0)-(b.seq||0)); state.games = d.games; state.log = d.log;
-      if (typing()) { pendingRender = true; } else render(); loadPublicNames();
+      if (waitFresh) { waitFresh = false; canWrite = roleCanWrite(BOOT.user); updateSyncLabel(); }
+      if (typing()) { pendingRender = true; } else render(); loadPublicNames(); cacheNow();
     } catch(e) { console.error("reload failed", e); }
   }
   // Публичные имена аккаунтов (как в Телеграме) для привязанных игроков — показываем в скобках рядом с именем в лиге
@@ -134,9 +143,19 @@ const DATA = BOOT.data;
   }
   function pl(pid) { return `<span class="plink" data-act="open-profile" data-id="${pid}">${esc(playerName(pid))}</span>`; }
   function nameWithPublic(pid) { const n = publicName(pid); return esc(playerName(pid)) + (n ? ` <span class="pub-name">(${esc(n)})</span>` : ""); }
+  const roleCanWrite = u => !!u && ["owner","admin","editor"].includes(u.role);
+  const cacheNow = () => saveCache(BOOT.tgId, BOOT.user, { players: state.players, clubs: state.clubs, bookings: state.bookings, tournaments: state.tournaments, games: state.games, log: (state.log || []).slice(-300) });
   async function initArtifact() {
     const u = BOOT.user;
-    canWrite = !!u && ["owner","admin","editor"].includes(u.role);
+    // открылись из кэша: показываем сразу, а правки включаем, когда придут свежие данные (иначе можно затереть чужие изменения)
+    canWrite = roleCanWrite(u) && !BOOT.fresh;
+    if (BOOT.fresh) BOOT.fresh.then(r => {
+      if (r) { BOOT.user = r.user; const d = r.data;
+        state.players = d.players; state.clubs = d.clubs; state.bookings = d.bookings;
+        state.tournaments = d.tournaments.slice().sort((a,b)=>(a.seq||0)-(b.seq||0)); state.games = d.games; state.log = d.log; }
+      if (r) { canWrite = roleCanWrite(r.user); waitFresh = false; } else { clearTimeout(reloadTimer); reloadTimer = setTimeout(reloadFromDb, 3000); } // нет сети — пробуем ещё
+      updateSyncLabel(); if (typing()) pendingRender = true; else render();
+    });
     editorId = u ? u.id : null;
     if (u && u.name) profileCache[u.id] = u.name;
     userCap = { profiles: async (ids) => { const m = await db.profileNames(ids); return Object.fromEntries(ids.map(id => [id, { name: m[id] }])); } };
@@ -190,7 +209,10 @@ const DATA = BOOT.data;
     p.eloAdj = []; p.eloStart = ELO_START;
     addLog("Эло " + p.name + ": ручные правки сброшены"); commit(500);
   }
-  function computeElo() {
+  // Эло пересчитывается один раз за перерисовку экрана, а не в каждом блоке заново
+  let _EF = null, _inRF = false;
+  function computeElo() { return _inRF ? (_EF || (_EF = computeElo0())) : computeElo0(); }
+  function computeElo0() {
     const ratings = eloInit(); const history = {};
     state.players.forEach(p => { history[p.id] = [{ i:0, r: ratings[p.id] }]; });
     const games = orderedGames(); let cur = 0;
@@ -428,7 +450,9 @@ const DATA = BOOT.data;
   }
 
   // ---------------- render root ----------------
-  function render() {
+  function render() { _inRF = true; _EF = null; try { render0(); } finally { _inRF = false; _EF = null; } }
+  function render0() {
+    TT = new Map();
     document.querySelectorAll("nav.tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab===state.tab));
     updateNavAvatar();
     const v = document.getElementById("view");
@@ -688,10 +712,10 @@ const DATA = BOOT.data;
   const isStep = f => f === "swiss" || f === "mexicano"; // раунды собираются по ходу турнира по таблице
   // ---- TeamAmericano (fixed pairs) helpers ----
   function teamTable(t, games) {
-    // порядок пар: очки → победы → личные встречи (победы, затем разница) → общая разница
+    // порядок пар: очки → победы → личные встречи (победы, затем разница) → Бухгольц → общая разница
     const key = p => p.slice().sort().join("|");
     const map = {};
-    const mk = players => ({ players: players.slice(), k: key(players), pts:0, pa:0, w:0, l:0, d:0, gp:0, h2h:{} });
+    const mk = players => ({ players: players.slice(), k: key(players), pts:0, pa:0, w:0, l:0, d:0, gp:0, h2h:{}, bh:0, opps:[] });
     (t.teams||[]).forEach(tm => { map[key(tm.players)] = mk(tm.players); });
     games.forEach(g => {
       if (g.scoreA==null || g.scoreB==null) return;
@@ -702,9 +726,10 @@ const DATA = BOOT.data;
         if (own===oppS) r.d++;
         const h = r.h2h[key(opp)] || (r.h2h[key(opp)] = { w:0, diff:0 });
         if (g.decided!==false && own>oppS) h.w++;
-        h.diff += own - oppS;
+        h.diff += own - oppS; r.opps.push(key(opp));
       });
     });
+    Object.values(map).forEach(r => { r.bh = r.opps.reduce((a, k) => a + (map[k] ? map[k].pts : 0), 0); }); // Бухгольц пары
     const base = (a,b) => (b.pts-a.pts) || (b.w-a.w);
     const rows = Object.values(map).sort(base);
     const out = [];
@@ -713,18 +738,18 @@ const DATA = BOOT.data;
       const grp = rows.slice(i, j+1);
       if (grp.length > 1) {
         const ks = new Set(grp.map(r => r.k));
-        grp.forEach(r => { r.hw = 0; r.hd = 0; Object.entries(r.h2h).forEach(([k,v]) => { if (ks.has(k)) { r.hw += v.w; r.hd += v.diff; } }); });
-        grp.sort((a,b) => (b.hw-a.hw) || (b.hd-a.hd) || ((b.pts-b.pa)-(a.pts-a.pa)));
+        grp.forEach(r => { r.hw = 0; r.hd = 0; r.showBh = true; Object.entries(r.h2h).forEach(([k,v]) => { if (ks.has(k)) { r.hw += v.w; r.hd += v.diff; } }); });
+        grp.sort((a,b) => (b.hw-a.hw) || (b.hd-a.hd) || (b.bh-a.bh) || ((b.pts-b.pa)-(a.pts-a.pa)));
       }
       out.push(...grp); i = j+1;
     }
-    const same = (a,b) => !base(a,b) && (a.hw||0)===(b.hw||0) && (a.hd||0)===(b.hd||0) && (a.pts-a.pa)===(b.pts-b.pa);
+    const same = (a,b) => !base(a,b) && (a.hw||0)===(b.hw||0) && (a.hd||0)===(b.hd||0) && a.bh===b.bh && (a.pts-a.pa)===(b.pts-b.pa);
     out.forEach((r,i) => {
       const p = out[i-1], nx = out[i+1];
       r.place = p && same(p,r) ? p.place : i+1;
       // чем решилось место относительно соседа с теми же очками
       const nb = (p && !base(p,r)) ? p : (nx && !base(r,nx)) ? nx : null;
-      r.tb = !nb ? "" : r.w!==nb.w ? "wins" : (r.hw||0)!==(nb.hw||0) || (r.hd||0)!==(nb.hd||0) ? "h2h" : (r.pts-r.pa)!==(nb.pts-nb.pa) ? "diff" : "tie";
+      r.tb = !nb ? "" : r.w!==nb.w ? "wins" : (r.hw||0)!==(nb.hw||0) || (r.hd||0)!==(nb.hd||0) ? "h2h" : r.bh!==nb.bh ? "bh" : (r.pts-r.pa)!==(nb.pts-nb.pa) ? "diff" : "tie";
     });
     return out;
   }
@@ -1342,7 +1367,8 @@ const DATA = BOOT.data;
     const H = fHist(t, games), gH = H.sel ? games.filter(g => g.round <= H.upTo) : games, gP = H.prev != null ? games.filter(g => g.round <= H.prev) : null;
     const sw = isSwiss ? swissStats(t, H.sel ? linkedGames(t).concat(gH) : stageGames(t)) : null;
     const own = isSwiss && parent ? swissStats(t, gH) : null; // очки только этого этапа (для расшифровки)
-    const standings = isSwiss ? (H.sel ? swissRankIds(t, linkedGames(t).concat(gH)).map(id => ({ id, pf: sw.pts[id]||0 })) : rankedForPrizes(t).map(r => ({ id: r.id, pf: sw.pts[r.id]||0 }))) : computeStandings(gH);
+    const standings = indivRank(isSwiss ? (H.sel ? linkedGames(t).concat(gH) : stageGames(t)) : gH).filter(r => r.gp > 0).map(r => ({ id: r.id, pf: r.pts, bh: r.bh, showBh: !!r.showBh }));
+    const bhCol = standings.some(x => x.showBh); // Бухгольц виден только при равенстве очков и побед
     const M = gP ? fMv(isTeam ? teamTable(t, gH).map(r => r.k) : standings.map(x => x.id), fOrder(t, gP, isSwiss, isTeam)) : null;
     const ed = eloDetail(tid, parent ? [parent.id] : []);
     const wlc = {}; // победы-ничьи-поражения; у этапа 2 — вместе с этапом 1
@@ -1354,24 +1380,25 @@ const DATA = BOOT.data;
     const wl = id => { const r = wlc[id]||{w:0,d:0,l:0}; return `${r.w}-${r.d}-${r.l}`; };
     const dCell = id => (id in ed.delta) ? `<span style="color:${ed.delta[id]>=0?'var(--court)':'var(--danger)'};">${fmtDelta(ed.delta[id])}</span>` : "—";
     const hasElo = !H.sel && Object.keys(ed.perGame).length > 0; // в истории Эло не показываем: оно за весь турнир
+    const TTB = isTeam ? teamTable(t, gH) : [], tBh = TTB.some(r => r.showBh);
     const standingsRows = isTeam ? `<table class="tbl">
-      <tr><th></th><th>Пара</th><th title="победы-ничьи-поражения">W-D-L</th><th>Очки</th><th>+/−</th></tr>
-      ${teamTable(t, gH).map((r,i) => `<tr>
+      <tr><th></th><th>Пара</th><th title="победы-ничьи-поражения">W-D-L</th><th>Очки</th><th>+/−</th>${tBh ? `<th title="Бухгольц — сумма очков соперников">Bh</th>` : ""}</tr>
+      ${TTB.map((r,i) => `<tr>
         <td><span class="pos-badge ${r.place===1?'gold':''}">${r.place}</span>${fMvHtml(M, r.k)}${r.tb==="h2h" ? `<div class="tiny" title="место решила личная встреча" style="font-size:10px;white-space:nowrap;">⚔ л/в</div>` : ""}</td>
         <td style="white-space:normal;">${pl(r.players[0])}${hasElo ? ` <span class="tiny">${dCell(r.players[0])}</span>` : ""} + ${pl(r.players[1])}${hasElo ? ` <span class="tiny">${dCell(r.players[1])}</span>` : ""}</td>
-        <td>${r.w}-${r.d}-${r.l}</td><td class="lb-elo">${r.pts}</td><td class="tiny">${(r.pts-r.pa)>=0?"+":""}${r.pts-r.pa}</td>
+        <td>${r.w}-${r.d}-${r.l}</td><td class="lb-elo">${r.pts}</td><td class="tiny">${(r.pts-r.pa)>=0?"+":""}${r.pts-r.pa}</td>${tBh ? `<td class="tiny" style="font-size:13px;">${r.showBh ? r.bh : ""}</td>` : ""}
       </tr>`).join("")}
-    </table><p class="tiny" style="margin:6px 0 0;">При равенстве очков: победы → личные встречи → разница.</p>` : `<table class="tbl">
-      <tr><th></th><th>Игрок</th><th>Очки</th><th title="победы-ничьи-поражения">W-D-L</th>${hasElo ? `<th title="изменение Эло за турнир">Эло</th>` : ""}${isSwiss ? `<th title="Buchholz — сумма очков соперников">Bh</th>` : ""}</tr>
+    </table><p class="tiny" style="margin:6px 0 0;">При равенстве очков: победы → личные встречи → Бухгольц.</p>` : `<table class="tbl">
+      <tr><th></th><th>Игрок</th><th>Очки</th><th title="победы-ничьи-поражения">W-D-L</th>${hasElo ? `<th title="изменение Эло за турнир">Эло</th>` : ""}${bhCol ? `<th title="Бухгольц — сумма очков соперников, решает при равенстве очков, побед и личных встреч">Bh</th>` : ""}</tr>
       ${standings.map((s,i) => `<tr>
         <td><span class="pos-badge ${i===0?'gold':''}">${i+1}</span>${fMvHtml(M, s.id)}</td>
         <td>${pl(s.id)}</td>
         <td><span class="lb-elo">${s.pf}</span>${own ? ` <span class="tiny">(${(sw.pts[s.id]||0)-(own.pts[s.id]||0)}+${own.pts[s.id]||0})</span>` : ""}</td>
         <td>${wl(s.id)}</td>
         ${hasElo ? `<td class="tiny" style="font-size:13px;">${dCell(s.id)}</td>` : ""}
-        ${isSwiss ? `<td class="tiny" style="font-size:13px;">${sw.bh[s.id]||0}</td>` : ""}
+        ${bhCol ? `<td class="tiny" style="font-size:13px;">${s.showBh ? s.bh : ""}</td>` : ""}
       </tr>`).join("")}
-    </table>`;
+    </table><p class="tiny" style="margin:6px 0 0;">При равенстве очков: победы → личные встречи → Бухгольц.</p>`;
     const eloPanel = state.view.eloDetail === tid ? eloDetailHtml(t, isSwiss ? stageGames(t) : games, ed) : "";
     const allG = isSwiss ? stageGames(t) : games;
     const anyScored = allG.some(g => g.scoreA!=null && g.scoreB!=null);
@@ -1493,20 +1520,9 @@ const DATA = BOOT.data;
         return out;
       }
     }
-    const withPlace = arr => arr.map((x,i) => Object.assign(x, { place: i+1, n: arr.length }));
-    // by points, then wins, then point diff (as in the tournament table)
-    const tb = tournamentTable(t.id);
-    const diff = {};
-    tb.games.forEach(g => { g.teamA.forEach(p => diff[p]=(diff[p]||0)+g.scoreA-g.scoreB); g.teamB.forEach(p => diff[p]=(diff[p]||0)+g.scoreB-g.scoreA); });
-    if (isStep(t.format)) {
-      // SwissCourt / Мексикано: очки → Buchholz → победы → разница; у продолжения — общая таблица с первым этапом
-      const sw = swissStats(t, stageGames(t));
-      const order = Object.keys(sw.gp).filter(id => sw.gp[id] > 0);
-      return withPlace(order.sort((a,b) => (sw.pts[b]-sw.pts[a]) || ((sw.bh[b]||0)-(sw.bh[a]||0)) || ((sw.wins[b]||0)-(sw.wins[a]||0)) || ((sw.diff[b]||0)-(sw.diff[a]||0)))
-        .map(id => ({ id, key: [sw.pts[id], sw.bh[id]||0, sw.wins[id]||0, sw.diff[id]||0].join("|") })));
-    }
-    return withPlace(tb.order.slice().sort((a,b) => (tb.pts[b]-tb.pts[a]) || ((tb.wins[b]||0)-(tb.wins[a]||0)) || ((diff[b]||0)-(diff[a]||0)))
-      .map(id => ({ id, key: [tb.pts[id], tb.wins[id]||0, diff[id]||0].join("|") })));
+    // любой формат: очки → победы → личные встречи → Бухгольц → разница; у продолжения — общая таблица с первым этапом
+    const rows = tournamentTable(t.id).rank.filter(r => r.gp > 0);
+    return rows.map((r,i) => ({ id: r.id, key: r.key, place: i+1, n: rows.length }));
   }
   function prizePool(t) { const pr = moneyOf(t).prize; return pr.enabled && pr.fee ? (+pr.fee) * tournamentParticipants(t).length : 0; }
   function defaultAmounts(pool, places) {
@@ -1830,8 +1846,7 @@ const DATA = BOOT.data;
     const v = (state.view.stR || {})[t.id], sel = rs.includes(v) && v !== last ? v : null, upTo = sel || last, i = rs.indexOf(upTo);
     return { rs, last, sel, upTo, prev: i > 0 ? rs[i-1] : null, show: rs.length >= 2 };
   }
-  function swissRankIds(t, gl) { const sw = swissStats(t, gl);
-    return Object.keys(sw.gp).filter(id => sw.gp[id] > 0).sort((a,b) => (sw.pts[b]-sw.pts[a]) || ((sw.bh[b]||0)-(sw.bh[a]||0)) || ((sw.wins[b]||0)-(sw.wins[a]||0)) || ((sw.diff[b]||0)-(sw.diff[a]||0))); }
+  function swissRankIds(t, gl) { return indivRank(gl).filter(r => r.gp > 0).map(r => r.id); }
   function fOrder(t, gl, isSwiss, isTeam) { return isTeam ? teamTable(t, gl).map(r => r.k) : isSwiss ? swissRankIds(t, linkedGames(t).concat(gl)) : computeStandings(gl).map(x => x.id); }
   function fMv(cur, prev) { if (!prev) return null; const pi = {}; prev.forEach((k,i) => pi[k] = i); const m = {}; cur.forEach((k,i) => { if (k in pi) m[k] = pi[k]-i; }); return m; }
   const fMvHtml = () => ""; // стрелки движения мест убраны по просьбе
@@ -1846,15 +1861,31 @@ const DATA = BOOT.data;
       ${H.sel ? `<p class="hist-note">Так выглядела таблица после раунда ${H.sel}.</p>` : ""}</div>`;
   }
   function histScroll(root) { (root || document).querySelectorAll(".hist-chips").forEach(c => { const a = c.querySelector(".active"); if (a) c.scrollLeft = Math.max(0, a.offsetLeft - c.clientWidth/2 + a.offsetWidth/2); }); }
-  function computeStandings(games) {
-    const totals = {};
-    games.forEach(g => {
-      if (g.scoreA==null||g.scoreB==null) return;
-      g.teamA.forEach(pid => totals[pid]=(totals[pid]||0)+g.scoreA);
-      g.teamB.forEach(pid => totals[pid]=(totals[pid]||0)+g.scoreB);
-    });
-    return Object.entries(totals).map(([id,pf])=>({id,pf})).sort((a,b)=>b.pf-a.pf);
+  // Личный зачёт для всех форматов: очки → победы → личные встречи (победы, затем разница между собой) → Бухгольц → общая разница.
+  // Бухгольц (сумма очков соперников) считается всегда, а показывается только тем, кто равен по очкам и победам (showBh).
+  function indivRank(games) {
+    const S = {}, rec = id => S[id] || (S[id] = { id, pts: 0, w: 0, d: 0, gp: 0, diff: 0, bh: 0, hw: 0, hd: 0, opp: {} });
+    const sc = games.filter(g => g.scoreA!=null && g.scoreB!=null);
+    sc.forEach(g => [[g.teamA, g.teamB, g.scoreA, g.scoreB], [g.teamB, g.teamA, g.scoreB, g.scoreA]].forEach(([tm, op, a, b]) => tm.forEach(p => {
+      const r = rec(p), won = g.decided!==false && a > b; r.pts += a; r.gp++; r.diff += a - b; if (won) r.w++; if (a === b) r.d++;
+      op.forEach(o => { const h = r.opp[o] || (r.opp[o] = { w: 0, diff: 0 }); if (won) h.w++; h.diff += a - b; });
+    })));
+    sc.forEach(g => { g.teamA.forEach(p => g.teamB.forEach(o => { S[p].bh += S[o].pts; })); g.teamB.forEach(p => g.teamA.forEach(o => { S[p].bh += S[o].pts; })); });
+    const base = (a, b) => (b.pts - a.pts) || (b.w - a.w), rows = Object.values(S).sort((a, b) => base(a, b) || (b.diff - a.diff)), out = [];
+    for (let i = 0; i < rows.length; ) {
+      let j = i; while (j + 1 < rows.length && !base(rows[i], rows[j + 1])) j++;
+      const grp = rows.slice(i, j + 1);
+      if (grp.length > 1) {
+        const ids = new Set(grp.map(r => r.id));
+        grp.forEach(r => { r.showBh = true; Object.entries(r.opp).forEach(([o, v]) => { if (ids.has(o)) { r.hw += v.w; r.hd += v.diff; } }); });
+        grp.sort((a, b) => (b.hw - a.hw) || (b.hd - a.hd) || (b.bh - a.bh) || (b.diff - a.diff));
+      }
+      out.push(...grp); i = j + 1;
+    }
+    out.forEach((r, i) => { r.place = i + 1; r.key = [r.pts, r.w, r.hw, r.hd, r.bh, r.diff].join("|"); });
+    return out;
   }
+  function computeStandings(games) { return indivRank(games).map(r => ({ id: r.id, pf: r.pts, bh: r.bh, showBh: !!r.showBh })); }
 
   // ================= STATS =================
   function viewStats() {
@@ -2250,6 +2281,7 @@ const DATA = BOOT.data;
   function leagueTournaments() { return state.tournaments.filter(t => !linkedChild(t) && !isFriendly(t)); }
   function allEvents() { return state.tournaments.filter(t => !linkedChild(t)); }
   function tournamentTable(tid) {
+    if (TT.has(tid)) return TT.get(tid);
     const t = byId(state.tournaments, tid);
     const src = t && linkedParent(t) ? stageGames(t) : state.games.filter(g => g.tournamentId===tid);
     const games = src.filter(g => g.scoreA!=null && g.scoreB!=null);
@@ -2259,9 +2291,9 @@ const DATA = BOOT.data;
       g.teamB.forEach(p => { pts[p]=(pts[p]||0)+g.scoreB; gp[p]=(gp[p]||0)+1; if (g.decided!==false && g.scoreB>g.scoreA) wins[p]=(wins[p]||0)+1; });
       if (g.scoreA===g.scoreB) g.teamA.concat(g.teamB).forEach(p => { draws[p]=(draws[p]||0)+1; });
     });
-    const order = Object.keys(pts).sort((a,b) => pts[b]-pts[a]);
+    const rank = indivRank(games), order = rank.map(r => r.id);
     const wdl = id => `${wins[id]||0}-${draws[id]||0}-${(gp[id]||0)-(wins[id]||0)-(draws[id]||0)}`;
-    return { pts, wins, draws, gp, order, games, wdl };
+    const res = { pts, wins, draws, gp, order, games, wdl, rank }; TT.set(tid, res); return res;
   }
   function computeAchievements() {
     const seqs = playerSeqs();
@@ -2910,12 +2942,19 @@ const DATA = BOOT.data;
         if (el.tagName === "BUTTON") { const c = document.querySelector(".rnd-chips"); if (c) c.scrollIntoView({ block: "start", behavior: "smooth" }); } };
       else if (act==="score") {
         const other = () => el.closest(".match")?.querySelector(`input[data-act="score"][data-side="${el.dataset.side === "A" ? "B" : "A"}"]`);
-        el.onchange = () => { saveScore(el.dataset.gid, el.dataset.side, el.value); const o = other(); if (o && o.dataset.auto) saveScore(el.dataset.gid, o.dataset.side, o.value); };
-        el.oninput = () => { const ok = el.closest(".match")?.querySelector(".sc-ok"); if (ok) { ok.classList.add("dirty"); ok.classList.remove("saved"); }
-          // «всего X очков/геймов»: второе число считается само (пока его не трогали руками)
+        el.onchange = () => { saveScore(el.dataset.gid, el.dataset.side, el.value); const o = other(); if (!o) return;
+          const g = state.games.find(x => x.id === el.dataset.gid), cur = g ? (o.dataset.side === "A" ? g.scoreA : g.scoreB) : null, ov = o.value === "" ? null : parseInt(o.value, 10);
+          if (o.dataset.auto || ov !== cur) saveScore(el.dataset.gid, o.dataset.side, o.value); }; // подставленное (или стёртое вместе) второе число тоже записываем
+        el.dataset.prev = el.value;
+        el.oninput = e => { const ok = el.closest(".match")?.querySelector(".sc-ok"); if (ok) { ok.classList.add("dirty"); ok.classList.remove("saved"); }
+          // второе число считается само: «всего X» — всегда, «до X очков» — как подсказка (её можно перебить руками)
+          const prev = el.dataset.prev || ""; el.dataset.prev = el.value;
+          const del = (e && e.inputType ? e.inputType.startsWith("delete") : false) || el.value.length < prev.length; // стирание не подставляет (14 → 1 не превращается в 1:20)
           delete el.dataset.auto; const g = state.games.find(x => x.id === el.dataset.gid), t = g && byId(state.tournaments, g.tournamentId), o = other();
-          if (!t || !o || t.scoringMode !== "fixed" || t.scoringType === "time" || !(+t.scoringTarget > 0) || el.value === "") return;
-          if (o.value === "" || o.dataset.auto) { const val = +t.scoringTarget - parseInt(el.value, 10); if (val >= 0 && val <= 99) { o.value = val; o.dataset.auto = "1"; } } };
+          const sumLike = t && (t.scoringMode === "fixed" ? t.scoringType !== "time" : t.scoringMode === "race" && (t.scoringType || "points") === "points");
+          if (!t || !o || !sumLike || !(+t.scoringTarget > 0)) return;
+          if (del || el.value === "") { if (o.dataset.auto) { o.value = ""; delete o.dataset.auto; o.dataset.prev = ""; } return; }
+          if (o.value === "" || o.dataset.auto) { const val = +t.scoringTarget - parseInt(el.value, 10); if (val >= 0 && val <= 99) { o.value = val; o.dataset.auto = "1"; o.dataset.prev = String(val); } else if (o.dataset.auto) { o.value = ""; delete o.dataset.auto; } } };
         // Enter / «Готово» — к следующему пустому полю, иначе закрыть клавиатуру
         el.onkeydown = e => { if (e.key !== "Enter") return; e.preventDefault(); const all = [...document.querySelectorAll('input[data-act="score"]')], i = all.indexOf(el);
           const nx = all.slice(i + 1).find(x => x.value === ""); if (nx) nx.focus(); else el.blur(); };
