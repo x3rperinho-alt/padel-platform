@@ -1,5 +1,5 @@
 // Слой данных коммьюнити: вход, загрузка лиги, точечные операции (без diff-sync — каждое действие сразу в базу).
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm";
 
 export function createDb(cfg) {
   // Хранилище сессии: память + localStorage. В Telegram на iPhone localStorage иногда не сохраняет данные,

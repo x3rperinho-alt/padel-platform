@@ -371,3 +371,61 @@ export function kotcRound(ids, lastRound, courts) {
 }
 // финал королей: американо на четверых — каждый с каждым в паре (3 матча)
 export function kotcFinal(k) { const [a, b, c, d] = k; return [[[a, b], [c, d]], [[a, c], [b, d]], [[a, d], [b, c]]]; }
+
+// ---------- Финал сезона: 8 игроков, 1 корт ----------
+// seed — 8 id по месту в сезоне (seed[0] — 1-е место). Группа A: 1, 4, 5, 8 места; группа B: 2, 3, 6, 7.
+// Группы: каждый с каждым в паре по разу (3 матча), ровно 4 гейма, матчи групп идут через один: A, B, A, B, A, B.
+// Потом: матч за 5–8 места (3A+4B против 3B+4A) и финал четырёх (3 матча, каждый с каждым, до 6 геймов, очки с нуля).
+export const SF_GROUPS = { A: [0, 3, 4, 7], B: [1, 2, 5, 6] };
+const sfScored = g => g.scoreA != null && g.scoreB != null;
+export function sfinalGroupGames(seed) {
+  const ms = k => { const [a, b, c, d] = SF_GROUPS[k].map(i => seed[i]), label = k === "A" ? "sa" : "sb"; return [[[a, b], [c, d]], [[a, c], [b, d]], [[a, d], [b, c]]].map(([x, y]) => ({ teamA: x, teamB: y, label })); };
+  const A = ms("A"), B = ms("B"); return [A[0], B[0], A[1], B[1], A[2], B[2]];
+}
+// личная статистика: геймы (очки), пропущенные, победы / ничьи / поражения
+export function sfinalStats(ids, games) {
+  const S = {}; ids.forEach(id => (S[id] = { id, pts: 0, pa: 0, w: 0, d: 0, l: 0, g: 0 }));
+  games.filter(sfScored).forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, a, b]) => tm.forEach(id => {
+    const x = S[id]; if (!x) return; x.pts += a; x.pa += b; x.g++; if (a > b) x.w++; else if (a < b) x.l++; else x.d++; })));
+  return S;
+}
+// личные встречи двоих: разница геймов в матчах, где они играли друг против друга
+function sfH2h(a, b, games) {
+  let x = 0; games.filter(sfScored).forEach(g => { if (g.teamA.includes(a) && g.teamB.includes(b)) x += g.scoreA - g.scoreB; else if (g.teamB.includes(a) && g.teamA.includes(b)) x += g.scoreB - g.scoreA; }); return x;
+}
+// таблица: геймы → (в финале четырёх — разница геймов) → победы (ничья = ½) → личные встречи, если равны ровно двое → место в сезоне
+export function sfinalTable(ids, games, seed, useDiff) {
+  const S = sfinalStats(ids, games), rank = id => { const i = seed.indexOf(id); return i < 0 ? 99 : i; };
+  const base = (a, b) => b.pts - a.pts || (useDiff ? (b.pts - b.pa) - (a.pts - a.pa) : 0) || (b.w + b.d / 2) - (a.w + a.d / 2);
+  const rows = ids.map(id => S[id]).sort((a, b) => base(a, b) || rank(a.id) - rank(b.id));
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const a = rows[i], b = rows[i + 1]; if (base(a, b) !== 0 || rows.filter(r => base(r, a) === 0).length !== 2) continue;
+    const h = sfH2h(a.id, b.id, games); a.h2h = h; b.h2h = -h; a.tie = b.tie = true; if (h < 0) { rows[i] = b; rows[i + 1] = a; }
+  }
+  // почему так стоят равные: tb = "h2h" (решила личная встреча) или "seed" (место в сезоне)
+  rows.forEach((r, i) => { if ([rows[i - 1], rows[i + 1]].some(x => x && base(x, r) === 0)) r.tb = r.tie && r.h2h ? "h2h" : "seed"; });
+  return rows;
+}
+export function sfinalGroupTables(seed, games) {
+  const grp = k => SF_GROUPS[k].map(i => seed[i]);
+  return { A: sfinalTable(grp("A"), games.filter(g => g.label === "sa"), seed), B: sfinalTable(grp("B"), games.filter(g => g.label === "sb"), seed) };
+}
+// вторая стадия по итогам групп: матч за 5–8 места и 3 матча финала четырёх
+export function sfinalStage2(seed, games) {
+  const T = sfinalGroupTables(seed, games), a = T.A.map(r => r.id), b = T.B.map(r => r.id);
+  return [{ teamA: [a[2], b[3]], teamB: [b[2], a[3]], label: "s58" },
+    { teamA: [a[0], b[1]], teamB: [b[0], a[1]], label: "sf" }, { teamA: [a[0], a[1]], teamB: [b[0], b[1]], label: "sf" }, { teamA: [a[0], b[0]], teamB: [a[1], b[1]], label: "sf" }];
+}
+// итоговые места 1–8. 1–4 — таблица финала четырёх; 5–8 — сумма геймов за весь турнир → победители матча за 5–8 → место в сезоне.
+// Пока финал четырёх не сыгран, порядок предварительный: по группам (A1, B1, A2, B2 …).
+export function sfinalPlaces(seed, games) {
+  const grpG = games.filter(g => g.label === "sa" || g.label === "sb"), sf = games.filter(g => g.label === "sf"), m58 = games.find(g => g.label === "s58");
+  const T = sfinalGroupTables(seed, grpG);
+  if (!sf.length) return [0, 1, 2, 3].flatMap(i => [T.A[i].id, T.B[i].id]);
+  const four = [...new Set(sf.flatMap(g => g.teamA.concat(g.teamB)))];
+  const top = sfinalTable(four, sf, seed, true).map(r => r.id);
+  const rest = seed.filter(id => !four.includes(id)), S = sfinalStats(rest, grpG.concat(m58 ? [m58] : []));
+  const win = m58 && sfScored(m58) && m58.scoreA !== m58.scoreB ? (m58.scoreA > m58.scoreB ? m58.teamA : m58.teamB) : [];
+  const low = rest.map(id => S[id]).sort((a, b) => b.pts - a.pts || (win.includes(b.id) ? 1 : 0) - (win.includes(a.id) ? 1 : 0) || seed.indexOf(a.id) - seed.indexOf(b.id)).map(r => r.id);
+  return top.concat(low);
+}
