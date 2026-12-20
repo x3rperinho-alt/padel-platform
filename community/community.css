@@ -1152,3 +1152,11 @@ html[data-theme="light"] .s-out-list { border-top-color: rgba(40,30,20,.14); }
 .sf-tb { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font: 600 11px Manrope, sans-serif; color: var(--court); background: var(--orange-soft); border: 1px solid rgba(255,122,26,.35); vertical-align: middle; white-space: nowrap; }
 /* ленты чипов выходят к краям экрана ровно на отступ страницы (14px) — без лишних 2px, из-за которых страница чуть ездила вбок */
 .chips-scroll { margin-left: -14px; margin-right: -14px; padding-left: 14px; padding-right: 14px; }
+
+/* журнал действий */
+.log-day { margin: 14px 0 4px; font: 700 12px Manrope, sans-serif; color: var(--ink-2); }
+.log-day:first-child { margin-top: 0; }
+.log-row { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; line-height: 1.35; }
+.log-row:last-child { border-bottom: 0; }
+.log-t { flex: none; width: 42px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.log-m { min-width: 0; overflow-wrap: anywhere; }

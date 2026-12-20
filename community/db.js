@@ -125,6 +125,8 @@ export function createDb(cfg) {
   async function partnerClicks(sinceIso) { await ensureSession();
     const { data, error } = await sb.from("partner_clicks").select("kind,place,tournament_id,user_id,at").eq("league_id", L).gte("at", sinceIso).order("at", { ascending: false }).limit(5000);
     if (error) throw error; return data || []; }
+  // журнал действий (видят только редакторы/админы — так настроен доступ к logs в базе)
+  async function listLogs(before, limit = 100) { let q = sb.from("logs").select("id,at,user_id,action").eq("league_id", L).order("id", { ascending: false }).limit(limit); if (before) q = q.lt("id", before); const { data, error } = await q; if (error) throw error; return (data || []).map(r => ({ id: r.id, at: r.at, userId: r.user_id, action: r.action || "" })); }
   async function addLog(action) { const s = await session(); await sb.from("logs").insert({ league_id: L, user_id: s ? s.user.id : null, action }); }
   async function listMembers() {
     const { data, error } = await sb.from("league_members").select("user_id, role, player_id").eq("league_id", L); if (error) throw error;
@@ -185,7 +187,7 @@ export function createDb(cfg) {
   }
 
   return { sb, league: L, session, signInTelegram, signInGoogle, signInEmail, signOut, me, ensureProfile, joinOpen, loadAll,
-    createMyPlayer, updateMyCard, adjustMyLevel, reviewLevel, submitQuiz, register, unregister, reviewRegistration, resetPlayer, adminMembers, promoteReserve, setDisplayName,
+    listLogs, createMyPlayer, updateMyCard, adjustMyLevel, reviewLevel, submitQuiz, register, unregister, reviewRegistration, resetPlayer, adminMembers, promoteReserve, setDisplayName,
     createGame, gameTeams, gameScore, gameDispute, gameResolve, gameCancel, leagueGroup, announceTournament, connectGroup, kick,
     uploadPrizePhoto, saveTournament, deleteTournament, saveGames, saveScore, deleteGames, setRegistration, removeRegistration, addRegistration, updatePlayer, addLog, saveLeagueSettings, trackClick, partnerClicks, listMembers, setMemberRole, profileNames, subscribe };
 }

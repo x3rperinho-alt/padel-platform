@@ -2080,7 +2080,7 @@ setLang(detectLang(BOOT.tgLang));
     const queue = state.players.filter(p => p.levelStatus !== "ok");
     const pendingN = queue.filter(p => p.levelStatus === "pending").length;
     const sub = state.view.adm || (pendingN ? "review" : "ratings");
-    const tabs = [["review", t("review_tab"), pendingN], ["ratings", t("ratings_admin")], ...(isAdmin() ? [["visits", t("visits_tab")], ["nom", "🔒 " + t("nom_tab")], ["partner", "🤝 " + t("p_tab")], ["clubs", "📍 " + t("clubs_tab")], ["disc", "🎟 " + t("disc_tab"), discList().filter(x => !x.used).length], ["group", "📣 " + t("grp_tab")]] : []), ["roles", t("roles")]];
+    const tabs = [["review", t("review_tab"), pendingN], ["ratings", t("ratings_admin")], ...(isAdmin() ? [["visits", t("visits_tab")], ["nom", "🔒 " + t("nom_tab")], ["partner", "🤝 " + t("p_tab")], ["clubs", "📍 " + t("clubs_tab")], ["disc", "🎟 " + t("disc_tab"), discList().filter(x => !x.used).length], ["group", "📣 " + t("grp_tab")], ["log", "📜 " + t("log_tab")]] : []), ["roles", t("roles")]];
     let body = "";
     if (sub === "ratings") {
       const q = (state.view.q || "").toLowerCase(); const E = computeElo();
@@ -2099,6 +2099,7 @@ setLang(detectLang(BOOT.tgLang));
           </div></div>`).join("")}</div></div>`;
     } else if (sub === "roles") body = membersCardHtml();
     else if (sub === "visits") body = visitsHtml();
+    else if (sub === "log" && isAdmin()) body = logHtml();
     else if (sub === "group" && isAdmin()) { const bot = state.view.grpBot || "Padel048Bot", er = state.view.grpErr;
       body = `<div class="card"><h3>${t("grp_title")}</h3>
         ${state.group ? `<p style="margin:8px 0 12px;">✅ ${t("grp_connected", { g: esc(state.group) })}</p>` : `<p class="tiny" style="margin:8px 0 0;">${t("grp_none")}</p>`}
@@ -2145,6 +2146,31 @@ setLang(detectLang(BOOT.tgLang));
   const seenFmt = ts => { if (!ts) return "—"; const d = new Date(ts), now = new Date(), hm = d.toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" });
     const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), diff = Math.round((day(now) - day(d)) / 864e5);
     return diff === 0 ? t("today") + " " + hm : diff === 1 ? t("yesterday") + " " + hm : String(d.getDate()).padStart(2, "0") + "." + String(d.getMonth() + 1).padStart(2, "0") + " " + hm; };
+  // ---------- журнал действий (админы) ----------
+  function logHtml() {
+    const S = state._log || (state._log = { rows: null, busy: false, end: false });
+    const load = more => { if (S.busy) return; S.busy = true;
+      Promise.all([db.listLogs(more && S.rows && S.rows.length ? S.rows[S.rows.length - 1].id : null, 100), state._visits ? null : db.adminMembers().catch(() => [])])
+        .then(([r, vis]) => { if (vis) state._visits = vis; S.rows = more ? (S.rows || []).concat(r) : r; S.end = r.length < 100; S.busy = false; render(); })
+        .catch(e => { S.busy = false; S.rows = S.rows || []; err(e); render(); }); };
+    if (!S.rows) { load(false); return `<div class="card"><p class="tiny">…</p></div>`; }
+    S.load = load;
+    const nm = uid => { if (!uid) return t("log_sys"); const p = state.players.find(x => x.userId === uid); if (p) return p.name; const m = (state._visits || []).find(x => x.userId === uid); return (m && (m.name || (m.username ? "@" + m.username : ""))) || "—"; };
+    const LC = LOC(), TZ = "Europe/Kyiv";
+    const dayK = d => d.toLocaleDateString("en-CA", { timeZone: TZ });
+    const dayL = d => { const x = d.toLocaleDateString(LC, { timeZone: TZ, weekday: "short", day: "numeric", month: "long" }); return x.charAt(0).toUpperCase() + x.slice(1); };
+    const hm = d => d.toLocaleTimeString(LC, { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+    let last = "", html = "";
+    for (const r of S.rows) { const d = new Date(r.at), k = dayK(d), who = nm(r.userId), p = r.userId && state.players.find(x => x.userId === r.userId);
+      if (k !== last) { html += `<div class="log-day">${esc(dayL(d))}</div>`; last = k; }
+      html += `<div class="log-row" data-s="${esc((who + " " + r.action).toLowerCase())}"><span class="log-t">${hm(d)}</span><div class="log-m"><b ${p ? `data-act="open-profile" data-id="${p.id}" style="cursor:pointer;"` : ""}>${esc(who)}</b> <span>${esc(r.action)}</span></div></div>`; }
+    return `<div class="card">
+      <div class="row" style="margin-bottom:10px;gap:8px;"><input id="logQ" type="search" placeholder="${esc(t("log_search"))}" style="flex:1;min-width:0;"><button class="btn sm ghost" data-act="log-refresh">↻</button></div>
+      <p class="tiny" style="margin:0 0 8px;">${t("log_hint")}</p>
+      <div id="logList">${html || `<div class="tiny">${t("log_empty")}</div>`}</div>
+      ${S.end ? "" : `<div class="row" style="justify-content:center;margin-top:10px;"><button class="btn sm ghost" data-act="log-more" ${S.busy ? "disabled" : ""}>${t("log_more")}</button></div>`}
+    </div>`;
+  }
   function visitsHtml() {
     if (!state._visits) { if (!state._vl) { state._vl = true; db.adminMembers().then(r => { state._visits = r; state._vl = false; render(); }).catch(e => { state._vl = false; state._visits = []; err(e); }); } return `<div class="card"><p class="tiny">…</p></div>`; }
     const st = m => { const p = m.playerId && byId(state.players, m.playerId); return !p ? "none" : p.levelStatus === "pending" ? "pending" : p.levelStatus === "quiz_required" ? "quiz" : "ok"; };
@@ -2380,6 +2406,8 @@ setLang(detectLang(BOOT.tgLang));
       else if (a === "add-home") on(addToHome);
       else if (a === "vis-f") on(() => { state.view.visF = el.dataset.val; render(); });
       else if (a === "vis-refresh") on(() => { state._visits = null; render(); });
+      else if (a === "log-refresh") on(() => { state._log = null; render(); });
+      else if (a === "log-more") on(() => { if (state._log && state._log.load) { el.disabled = true; state._log.load(true); } });
       else if (a === "open-tg") on(() => { const u = "https://t.me/" + el.dataset.u; try { if (tgApp && tgApp.openTelegramLink && tgApp.initData) { tgApp.openTelegramLink(u); return; } } catch (e) {} window.open(u, "_blank"); });
       else if (a === "field-ok") on(() => { const sc = el.dataset.scope || ""; const inp = el.parentElement && el.parentElement.querySelector("input,textarea"); if (inp) inp.blur();
         if (sc === "ob") { keepOnb(); el.classList.add("done"); setTimeout(() => el.classList.remove("done"), 900); }
@@ -2464,6 +2492,7 @@ setLang(detectLang(BOOT.tgLang));
     v.querySelectorAll("input.lbl-in").forEach(inp => { inp.onchange = () => saveLabel(inp); inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); inp.blur(); } }; });
     v.querySelectorAll(".ok-wrap input").forEach(inp => { inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); const b = inp.parentElement.querySelector(".ok-btn"); if (b) b.click(); } }; });
     const pfPhoto = document.getElementById("pfPhoto"); if (pfPhoto) pfPhoto.onchange = async () => { const f = pfPhoto.files && pfPhoto.files[0]; if (!f) return; try { keepPf(); state._pf.avatar = await readAvatarFile(f); render(); } catch (e) { err(e); } };
+    const lq = document.getElementById("logQ"); if (lq) { lq.value = state._logQ || ""; const f = () => { const v = (state._logQ = lq.value).trim().toLowerCase(); document.querySelectorAll("#logList .log-row").forEach(r => { r.style.display = !v || r.dataset.s.includes(v) ? "" : "none"; }); document.querySelectorAll("#logList .log-day").forEach(h => { let n = h.nextElementSibling, any = false; while (n && !n.classList.contains("log-day")) { if (n.style.display !== "none") any = true; n = n.nextElementSibling; } h.style.display = any ? "" : "none"; }); }; lq.oninput = f; if (lq.value) f(); }
     const q = document.getElementById("admQ"); if (q) q.oninput = () => { state.view.q = q.value; render(); const e2 = document.getElementById("admQ"); e2.focus(); e2.setSelectionRange(e2.value.length, e2.value.length); };
     const ls = document.getElementById("langSel"); if (ls) ls.onchange = () => { setLang(ls.value); document.documentElement.lang = ls.value; render(); };
     // счёт: при «сумме очков» второе число подставляется само; сохраняем, когда поле теряет фокус или Enter
