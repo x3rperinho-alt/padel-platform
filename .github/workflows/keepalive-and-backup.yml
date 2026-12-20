@@ -1,23 +1,42 @@
-# Раз в сутки: 1) "пинг" базы, чтобы бесплатный проект Supabase не засыпал; 2) резервная копия данных в репозиторий (папка backups/).
+# Раз в сутки: 1) «пинг» базы, чтобы бесплатный проект Supabase не засыпал; 2) резервная копия всех данных.
+# Копия ЗАШИФРОВАНА паролем из секрета BACKUP_PASSWORD и хранится 30 дней во вкладке Actions → запуск → Artifacts.
+# В сам репозиторий (он открытый) данные не попадают. Без пароля копия не сохраняется вообще.
+# Расшифровать: node scripts/decrypt-backup.mjs <файл> <пароль>
+#   или: openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -in <файл> -pass pass:<пароль> | gunzip > backup.json
 name: keepalive-and-backup
 on:
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   run:
     runs-on: ubuntu-latest
-    permissions: { contents: write }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
-      - run: npm ci --omit=dev
-      - run: node scripts/backup.mjs
+      - run: npm install --omit=dev --no-audit --no-fund
+      - name: Копия базы
+        run: node scripts/backup.mjs
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-      - run: |
-          git config user.name "backup-bot" && git config user.email "backup@users.noreply.github.com"
-          git add backups && git commit -m "backup $(date -u +%F)" || echo "nothing to commit"
-          git push
+      - name: Шифрование
+        env:
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+        run: |
+          if [ -z "$BACKUP_PASSWORD" ]; then rm -rf backups; echo "::error::Нет секрета BACKUP_PASSWORD — без пароля копию не сохраняю"; exit 1; fi
+          for f in backups/*.json; do
+            gzip -9 "$f"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -in "$f.gz" -out "$f.gz.enc" -pass env:BACKUP_PASSWORD
+            rm -f "$f.gz"
+          done
+          ls -la backups
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backup-${{ github.run_number }}
+          path: backups/*.enc
+          retention-days: 30
+          if-no-files-found: error
