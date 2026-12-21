@@ -228,9 +228,11 @@ setLang(detectLang(BOOT.tgLang));
     const P = ptOf(k); if (!P) return "";
     const b = (u, l, kind) => httpsOk(u) ? `<button class="btn sm" data-act="open-link" data-url="${esc(u)}"${k === "lupadel" ? ` data-pt="${kind}" data-ptw="${where}" data-ptt="${esc(tid || "")}"` : ""}>${l}${named ? " " + esc(P.name) : ""} ↗</button>` : "";
     return b(P.shop, t("p_shop"), "shop") + (k === "lupadel" ? b(P.consult, t("p_consult"), "consult") : ""); };
-  // квадратик «призы от …» на карточках
-  const ptSquare = (tt, where) => { const ks = tPartners(tt); if (!ks.length) return ""; const P0 = ptOf(ks[0]);
-    return `<button type="button" class="t-row-pt" data-act="open-link" data-url="${esc(httpsOk(P0.shop) ? P0.shop : "")}"${ks[0] === "lupadel" ? ` data-pt="shop" data-ptw="${where}" data-ptt="${esc(tt.id)}"` : ""}><span>${t("prizes_by_short")}</span>${ks.map(k => lgImg(k)).join("")}</button>`; };
+  // квадратик «призы от …» на карточках: у каждого партнёра своя кнопка со своей ссылкой
+  const ptBtn = (k, where, tt, label) => { const P = ptOf(k); if (!P) return "";
+    return `<button type="button" class="t-row-pt" data-act="open-link" data-url="${esc(httpsOk(P.shop) ? P.shop : "")}"${k === "lupadel" ? ` data-pt="shop" data-ptw="${where}" data-ptt="${esc(tt.id)}"` : ""}>${label ? `<span>${t("prizes_by_short")}</span>` : ""}${lgImg(k)}</button>`; };
+  const ptSquare = (tt, where) => { const ks = tPartners(tt); if (!ks.length) return ""; if (ks.length === 1) return ptBtn(ks[0], where, tt, true);
+    return `<div class="t-row-pts"><span class="t-row-pts-l">${t("prizes_by_short")}</span>${ks.map(k => ptBtn(k, where, tt, false)).join("")}</div>`; };
   function partnerHtml(kind, tid) {
     const P = partner(), btn = (u, l, k) => httpsOk(u) ? `<button class="btn sm" data-act="open-link" data-url="${esc(u)}" data-pt="${k}" data-ptw="${kind}" data-ptt="${esc(tid || "")}">${l} ↗</button>` : "";
     const links = btn(P.shop, t("p_shop"), "shop") + btn(P.consult, t("p_consult"), "consult");

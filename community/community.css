@@ -1189,3 +1189,8 @@ html[data-theme="light"] .s-out-list { border-top-color: rgba(40,30,20,.14); }
 .lg-multi { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .prz-pt .lg-multi { flex-direction: column; align-items: flex-end; gap: 4px; }
 .pt-top .lg-multi .pt-logo { height: 24px; }
+/* несколько партнёров на карточке турнира: отдельная кнопка на каждого */
+.t-row-pts { flex: none; align-self: center; display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
+.t-row-pts-l { font: 700 9.5px/1 "Manrope", sans-serif; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); text-align: center; }
+.t-row-pts .t-row-pt { align-self: stretch; padding: 7px 8px; }
+.ct2-side .t-row-pts { align-self: flex-end; min-width: 72px; }
