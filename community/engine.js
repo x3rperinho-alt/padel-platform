@@ -429,3 +429,140 @@ export function sfinalPlaces(seed, games) {
   const low = rest.map(id => S[id]).sort((a, b) => b.pts - a.pts || (win.includes(b.id) ? 1 : 0) - (win.includes(a.id) ? 1 : 0) || seed.indexOf(a.id) - seed.indexOf(b.id)).map(r => r.id);
   return top.concat(low);
 }
+
+// ---------- Групи + плей-оф за всі місця (gpo) ----------
+// Постійні пари. teams — список пар у порядку посіву (0 — найсильніша).
+// Групи по size (3 або 4) змійкою; у групі кожна пара грає з кожною. Перемога 2 очки, нічия 1.
+// Після груп: місця 1..up кожної групи → верхня сітка, решта → нижня (якщо up ≥ розміру групи — одна сітка на всіх).
+// Сітка на будь-яку кількість пар: BYE отримують найкращі; у першому колі пари з однієї групи не зустрічаються.
+// Грають за ВСІ місця: переможці кола йдуть далі, переможені — у свою сітку за нижчі місця (за 3-тє, 5–8, 9–12…).
+// сторона матчу → індекс пари (за будь-яким із двох гравців, щоб заміна гравця не ламала таблиці)
+const sideOf = teams => { const m = {}; teams.forEach((tm, i) => tm.forEach(p => (m[p] = i))); return side => m[side[0]] ?? m[side[1]] ?? -1; };
+const GL = "ABCDEFGHIJKLMNOP";
+export function gpoMakeGroups(n, size) {
+  const G = Math.max(1, Math.round(n / Math.max(2, size))), groups = Array.from({ length: G }, () => []);
+  for (let i = 0; i < n; i++) { const r = Math.floor(i / G), k = i % G; groups[r % 2 ? G - 1 - k : k].push(i); }
+  return groups;
+}
+// коло всередині групи (метод кола); для 3 пар: 1–3, 2–3, 1–2 (лідери посіву зустрічаються останніми)
+function rrRounds(m) {
+  if (m === 3) return [[[0, 2]], [[1, 2]], [[0, 1]]];
+  if (m === 4) return [[[0, 3], [1, 2]], [[0, 2], [1, 3]], [[0, 1], [2, 3]]];
+  const a = Array.from({ length: m % 2 ? m + 1 : m }, (_, i) => (i < m ? i : null)), out = [], N = a.length;
+  for (let r = 0; r < N - 1; r++) {
+    const rd = []; for (let i = 0; i < N / 2; i++) { const x = a[i], y = a[N - 1 - i]; if (x != null && y != null) rd.push([Math.min(x, y), Math.max(x, y)]); }
+    out.push(rd); a.splice(1, 0, a.pop());
+  }
+  return out;
+}
+// матчі груп по колах (кола всіх груп ідуть одночасно): [[{g, a, b, label}]]
+export function gpoGroupRounds(groups) {
+  const per = groups.map(gr => rrRounds(gr.length)), R = Math.max(0, ...per.map(p => p.length)), out = [];
+  for (let r = 0; r < R; r++) { const rd = []; groups.forEach((gr, gi) => (per[gi][r] || []).forEach(([x, y]) => rd.push({ g: gi, a: gr[x], b: gr[y], label: "g" + GL[gi] }))); out.push(rd); }
+  return out;
+}
+function gpoRow(i, teams, games, sI) {
+  const r = { i, players: teams[i], p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 };
+  games.forEach(g => { if (!sfScored(g)) return; const sa = sI(g.teamA) === i, sb = sI(g.teamB) === i; if (!sa && !sb) return;
+    const f = sa ? g.scoreA : g.scoreB, a = sa ? g.scoreB : g.scoreA; r.p++; r.gf += f; r.ga += a;
+    if (f > a) { r.w++; r.pts += 2; } else if (f === a) { r.d++; r.pts += 1; } else r.l++; });
+  r.diff = r.gf - r.ga; return r;
+}
+// таблиця групи: очки → різниця → особиста зустріч (якщо рівні двоє) → виграні гейми → посів
+export function gpoGroupTable(idxs, teams, games) {
+  const sI = sideOf(teams), rows = idxs.map(i => gpoRow(i, teams, games, sI));
+  const base = (a, b) => b.pts - a.pts || b.diff - a.diff;
+  rows.sort((a, b) => base(a, b) || b.gf - a.gf || a.i - b.i);
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const a = rows[i], b = rows[i + 1]; if (base(a, b) !== 0 || rows.filter(r => base(r, a) === 0).length !== 2) continue;
+    const g = games.find(g => sfScored(g) && [sI(g.teamA), sI(g.teamB)].sort().join() === [a.i, b.i].sort().join());
+    if (!g || g.scoreA === g.scoreB) continue;
+    const aWon = (sI(g.teamA) === a.i) === (g.scoreA > g.scoreB); a.tb = b.tb = "h2h"; if (!aWon) { rows[i] = b; rows[i + 1] = a; }
+  }
+  rows.forEach((r, i) => (r.pos = i + 1)); return rows;
+}
+// розстановка сітки: S = степінь двійки ≥ n, BYE — найкращим; у першому колі уникаємо пар з однієї групи
+function gpoSlots(ent) {
+  const n = ent.length; let S = 1; while (S < n) S *= 2;
+  const so = seedOrder(S), slots = so.map(s => (s <= n ? ent[s - 1] : null));
+  const bad = k => slots[2 * k] && slots[2 * k + 1] && slots[2 * k].grp === slots[2 * k + 1].grp;
+  for (let k = 0; k < S / 2; k++) {
+    if (!bad(k)) continue;
+    let best = -1, bd = 1e9;
+    for (let j = 0; j < S / 2; j++) {
+      if (j === k || !slots[2 * j + 1] || !slots[2 * j]) continue;
+      const x = slots[2 * k + 1], y = slots[2 * j + 1];
+      if (x.grp === slots[2 * j].grp || y.grp === slots[2 * k].grp) continue;
+      const d = Math.abs(x.seed - y.seed); if (d < bd) { bd = d; best = j; }
+    }
+    if (best >= 0) { const t = slots[2 * k + 1]; slots[2 * k + 1] = slots[2 * best + 1]; slots[2 * best + 1] = t; }
+  }
+  return slots.map(x => (x ? x.i : null));
+}
+// повний стан турніру за матчами: таблиці груп, сітки, які матчі вже можна створити, підсумкові місця
+// cfg = { groups: [[індекси пар]], up }; teams — пари в порядку посіву; games — усі матчі турніру
+export function gpoState(cfg, teams, games) {
+  const groups = cfg.groups || [], up = Math.max(1, cfg.up || 2);
+  const gg = games.filter(g => /^g[A-P]$/.test(g.label || ""));
+  const tables = groups.map((idxs, gi) => ({ name: GL[gi], rows: gpoGroupTable(idxs, teams, gg.filter(g => g.label === "g" + GL[gi])) }));
+  const groupsDone = gg.length > 0 && gg.every(g => sfScored(g)) && gg.length >= groups.reduce((a, gr) => a + gr.length * (gr.length - 1) / 2, 0);
+  const out = { tables, groupsDone, tiers: [], nodes: [], create: [], places: {}, done: false };
+  if (!groupsDone) return out;
+  // рівні: 1..up → верхня, решта → нижня
+  const ent = [], maxG = Math.max(...groups.map(g => g.length));
+  tables.forEach((tb, gi) => tb.rows.forEach(r => ent.push({ i: r.i, grp: gi, pos: r.pos, pts: r.pts, diff: r.diff, gf: r.gf, seed: r.i })));
+  const ord = (a, b) => a.pos - b.pos || b.pts - a.pts || b.diff - a.diff || b.gf - a.gf || a.seed - b.seed;
+  const tiersEnt = up >= maxG ? [ent.slice().sort(ord)] : [ent.filter(e => e.pos <= up).sort(ord), ent.filter(e => e.pos > up).sort(ord)];
+  const byLabel = {}, sI = sideOf(teams); games.forEach(g => { if (g.label) byLabel[g.label] = g; });
+  let start = 1;
+  tiersEnt.forEach((te, ti) => {
+    if (!te.length) return;
+    te.forEach((e, k) => (e.seed = k + 1));
+    const slots = gpoSlots(te), tier = { n: te.length, start, size: slots.length, tier: ti + 1 }; out.tiers.push(tier);
+    const walk = (st, size, en) => {
+      const node = { tier: ti + 1, tierStart: tier.start, tierN: tier.n, start: st, size, matches: [] }; out.nodes.push(node);
+      if (size === 1) { if (en[0] != null) out.places[en[0]] = st; return; }
+      const W = [], Lo = [];
+      for (let k = 0; k < size / 2; k++) {
+        const a = en[2 * k], b = en[2 * k + 1], label = `b${ti + 1}.${st}.${size}.${k}`, m = { label, a, b, game: null }; node.matches.push(m);
+        if (a === null || b === null) { W.push(a === null ? b : a); Lo.push(null); m.bye = true; continue; }
+        if (a === undefined || b === undefined) { W.push(undefined); Lo.push(undefined); continue; }
+        const g = byLabel[label]; m.game = g || null;
+        if (!g) { out.create.push({ label, a, b, teamA: teams[a], teamB: teams[b] }); W.push(undefined); Lo.push(undefined); continue; }
+        if ([sI(g.teamA), sI(g.teamB)].sort().join() !== [a, b].sort().join()) { m.stale = true; out.create.push({ label, a, b, teamA: teams[a], teamB: teams[b], fix: g }); W.push(undefined); Lo.push(undefined); continue; }
+        if (!sfScored(g) || g.scoreA === g.scoreB) { W.push(undefined); Lo.push(undefined); continue; }
+        const first = sI(g.teamA) === a ? a : b, second = first === a ? b : a, aw = g.scoreA > g.scoreB;
+        W.push(aw ? first : second); Lo.push(aw ? second : first);
+      }
+      walk(st, size / 2, W); walk(st + size / 2, size / 2, Lo);
+    };
+    walk(start, slots.length, slots);
+    start += te.length;
+  });
+  out.done = Object.keys(out.places).length === teams.length;
+  return out;
+}
+// підсумкові місця всіх пар: зіграні — з сіток; ще не визначені — за рівнем, місцем у групі і показниками
+export function gpoPlaces(cfg, teams, games) {
+  const st = gpoState(cfg, teams, games), pl = st.places, order = [];
+  const info = {}; st.tables.forEach((tb, gi) => tb.rows.forEach(r => (info[r.i] = { pos: r.pos, pts: r.pts, diff: r.diff, gf: r.gf })));
+  teams.forEach((_, i) => order.push(i));
+  order.sort((a, b) => (pl[a] || 999) - (pl[b] || 999) || (info[a] ? info[a].pos : 9) - (info[b] ? info[b].pos : 9) || (info[b] ? info[b].pts : 0) - (info[a] ? info[a].pts : 0) || (info[b] ? info[b].diff : 0) - (info[a] ? info[a].diff : 0) || a - b);
+  return { order, places: pl, done: st.done, state: st };
+}
+// назва стадії вузла: фінал / за N місце / 1/2, 1/4…
+export function gpoStage(size, start, tierStart) {
+  if (size === 2) return start === 1 ? { k: "final" } : { k: "place", n: start };
+  return { k: "frac", d: size / 2, br: start === tierStart ? "tier" : "range" };
+}
+export const gpoParseLabel = l => { const m = /^b(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(l || ""); return m ? { tier: +m[1], start: +m[2], size: +m[3], k: +m[4] } : null; };
+// прикидка для екрану налаштувань: скільки матчів у групах і в плей-оф, скільки зіграє кожна пара (сильніший посів виграє)
+export function gpoPreview(n, size, up) {
+  const teams = Array.from({ length: n }, (_, i) => ["x" + 2 * i, "x" + (2 * i + 1)]), groups = gpoMakeGroups(n, size), cfg = { groups, up }, games = [];
+  const idx = tm => +tm[0].slice(1) / 2, play = (a, b, label) => { const g = { teamA: a, teamB: b, label, scoreA: 0, scoreB: 0 }; if (idx(a) < idx(b)) g.scoreA = 6; else g.scoreB = 6; games.push(g); };
+  gpoGroupRounds(groups).forEach(rd => rd.forEach(m => play(teams[m.a], teams[m.b], m.label)));
+  const gm = games.length;
+  for (let i = 0; i < 12; i++) { const st = gpoState(cfg, teams, games); if (st.done || !st.create.length) break; st.create.forEach(c => play(c.teamA, c.teamB, c.label)); }
+  const per = teams.map(tm => games.filter(g => g.teamA === tm || g.teamB === tm).length);
+  return { groups, gm, pm: games.length - gm, min: Math.min(...per), max: Math.max(...per) };
+}

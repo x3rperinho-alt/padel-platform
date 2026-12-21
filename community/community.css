@@ -1160,3 +1160,27 @@ html[data-theme="light"] .s-out-list { border-top-color: rgba(40,30,20,.14); }
 .log-row:last-child { border-bottom: 0; }
 .log-t { flex: none; width: 42px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .log-m { min-width: 0; overflow-wrap: anywhere; }
+
+/* Групи + плей-оф */
+.gpo-tabs { margin: 8px 0 4px; }
+.gpo-h { margin: 16px 0 6px; font: 700 14px Unbounded, Manrope, sans-serif; }
+.gpo-t tr.gpo-upr td:first-child { box-shadow: inset 3px 0 0 var(--court); }
+.gpo-ms { margin: 6px 0 4px; display: grid; gap: 4px; }
+.gpo-m { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.gpo-m .r { text-align: right; }
+.gpo-sc { font-variant-numeric: tabular-nums; color: var(--ink); min-width: 34px; text-align: center; }
+.gpo-pn { min-width: 0; overflow-wrap: anywhere; }
+.gpo-w { color: var(--ink); font-weight: 700; }
+.gpo-brs { margin: 10px 0 2px; }
+.gpo-stage { display: grid; gap: 8px; }
+.gpo-bx { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); overflow: hidden; }
+.gpo-bx.bye { padding: 9px 12px; font-size: 13px; display: flex; gap: 6px; flex-wrap: wrap; }
+.gpo-bl { display: flex; justify-content: space-between; gap: 10px; padding: 8px 12px; font-size: 13px; }
+.gpo-bl + .gpo-bl { border-top: 1px solid var(--line); }
+.gpo-bl b { font-variant-numeric: tabular-nums; min-width: 18px; text-align: right; }
+.gpo-bye, .gpo-tbd { color: var(--ink-3); font-style: italic; }
+.gpo-prev { display: grid; gap: 4px; margin: 6px 0 14px; font-size: 13px; }
+.gpo-pg b { display: inline-block; min-width: 18px; color: var(--court); }
+.fr-btn { margin-top: 10px; }
+.fr-tags { margin-bottom: 12px; }
+.fr-body p { margin: 0 0 10px; line-height: 1.5; }
