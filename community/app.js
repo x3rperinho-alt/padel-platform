@@ -209,18 +209,23 @@ setLang(detectLang(BOOT.tgLang));
   const partner = () => ({ ...PARTNER_DEF, ...(((state.league || {}).partner) || {}) });
   const httpsOk = u => /^https:\/\/[^\s"'<>]+$/.test(u || "");
   // партнёры призов: кто дал приз — у каждого приза свой (by), у розыгрыша — raffle_by. Старые турниры: partner_prizes → всё от LuPadel
-  const PT_KEYS = ["lupadel", "skay"];
-  const ptOf = k => k === "lupadel" ? { key: k, ...partner(), logo: "lupadel.svg" } : k === "skay" ? { key: k, name: "Skay.ua", shop: "https://skay.ua/", ...((((state.league || {}).partners) || {}).skay || {}), logo: "skay.png" } : null;
-  const lgImg = (k, cls) => { const P = ptOf(k); return P ? `<img class="lg lg-${k} ${cls || ""}" src="${P.logo}" alt="${esc(P.name)}">` : ""; };
+  // by может быть списком через «+» (lupadel+to4ka) — приз / розыгрыш от нескольких партнёров сразу
+  const PT_KEYS = ["lupadel", "to4ka", "skay"];
+  const PT_DEF = { skay: { name: "Skay.ua", shop: "https://skay.ua/", logo: "skay.png" }, to4ka: { name: "TO4KA", shop: "https://www.instagram.com/to4ka_odesa/", logo: "to4ka.png" } };
+  const ptKeys = b => [...new Set(String(b || "").split("+"))].filter(k => PT_KEYS.includes(k));
+  const ptOf = k => k === "lupadel" ? { key: k, ...partner(), logo: "lupadel.svg" } : PT_DEF[k] ? { key: k, ...PT_DEF[k], ...((((state.league || {}).partners) || {})[k] || {}), logo: PT_DEF[k].logo } : null;
+  const lgImg = (k, cls) => { if (String(k || "").includes("+")) return `<span class="lg-multi">${ptKeys(k).map(x => lgImg(x, cls)).join("")}</span>`;
+    const P = ptOf(k); return P ? `<img class="lg lg-${k} ${cls || ""}" src="${P.logo}" alt="${esc(P.name)}">` : ""; };
   const przBy = (tt, x) => x && x.by !== undefined ? (x.by || "") : (tt.s.partner_prizes ? "lupadel" : "");
   const rfBy = tt => tt.s.raffle_by !== undefined ? (tt.s.raffle_by || "") : (tt.s.partner_prizes ? "lupadel" : "");
-  function tPartners(tt) { const out = [], add = k => { if (k && !out.includes(k)) out.push(k); };
+  function tPartners(tt) { const out = [], add = b => ptKeys(b).forEach(k => { if (!out.includes(k)) out.push(k); });
     (tt.s.prizes || []).filter(x => x && (x.text || x.photo)).forEach(x => add(przBy(tt, x)));
     if ((tt.s.raffle_items || []).length || tt.s.raffle_text) add(rfBy(tt));
     if (!out.length && tt.s.partner_prizes && !(tt.s.prizes || []).some(x => x && (x.text || x.photo))) add("lupadel");
     return out; }
   // ссылки партнёра: у LuPadel счётчик кликов (shop/consult), у остальных — просто ссылка
-  const ptLinks = (k, where, tid, named) => { const P = ptOf(k); if (!P) return "";
+  const ptLinks = (k, where, tid, named) => { if (String(k || "").includes("+")) return ptKeys(k).map(x => ptLinks(x, where, tid, true)).join("");
+    const P = ptOf(k); if (!P) return "";
     const b = (u, l, kind) => httpsOk(u) ? `<button class="btn sm" data-act="open-link" data-url="${esc(u)}"${k === "lupadel" ? ` data-pt="${kind}" data-ptw="${where}" data-ptt="${esc(tid || "")}"` : ""}>${l}${named ? " " + esc(P.name) : ""} ↗</button>` : "";
     return b(P.shop, t("p_shop"), "shop") + (k === "lupadel" ? b(P.consult, t("p_consult"), "consult") : ""); };
   // квадратик «призы от …» на карточках
@@ -1787,8 +1792,11 @@ setLang(detectLang(BOOT.tgLang));
   }
   // режим партнёра призов в форме: "" — без партнёра, lupadel/skay — все призы от него, mixed — у каждого приза свой
   const przMode = s => { if (s._prz_mode) return s._prz_mode; const b = (s.prizes || []).map(x => x.by || ""); return !b.length || b.every(x => !x) ? "" : b.every(x => x === b[0]) ? b[0] : "mixed"; };
-  const ptPick = (act, cur, mixed) => `<div class="tf-pt"><span class="tiny">${t("pt_from")}</span><div class="tf-pt-opts">${["", ...PT_KEYS, ...(mixed ? ["mixed"] : [])].map(k =>
-    `<button type="button" class="tf-pt-b ${cur === k ? "on" : ""}" data-act="${act}" data-val="${k}">${k === "" ? t("pt_none") : k === "mixed" ? t("pt_mixed") : lgImg(k)}</button>`).join("")}</div></div>`;
+  // партнёров можно выбрать несколько сразу (кнопки — переключатели); «без партнёра» и «у кожного свій» — отдельно
+  const ptPick = (act, cur, mixed) => { const on = cur === "mixed" ? [] : ptKeys(cur);
+    return `<div class="tf-pt"><span class="tiny">${t("pt_from")}</span><div class="tf-pt-opts">${["", ...PT_KEYS, ...(mixed ? ["mixed"] : [])].map(k =>
+    `<button type="button" class="tf-pt-b ${(k === "" ? cur === "" : k === "mixed" ? cur === "mixed" : on.includes(k)) ? "on" : ""}" data-act="${act}" data-val="${k}">${k === "" ? t("pt_none") : k === "mixed" ? t("pt_mixed") : lgImg(k)}</button>`).join("")}</div></div><p class="tiny" style="margin:4px 0 0;">${t("pt_multi")}</p>`; };
+  const ptToggle = (cur, k) => { if (!k) return ""; const on = cur === "mixed" ? [] : ptKeys(cur), nx = on.includes(k) ? on.filter(x => x !== k) : on.concat(k); return PT_KEYS.filter(x => nx.includes(x)).join("+"); };
   function tournamentFormHtml(tt) {
     const f = state._tf || (state._tf = { id: tt.id, name: tt.name || "", date: tt.date || "", format: tt.format ? fmtKey(tt) : "americano", courts: tt.courts || 2, status: tt.status || "scheduled", s: { reg_open: true, ...tt.s } });
     if (!f.s.raffle_items && f.s.raffle_text) f.s.raffle_items = [{ text: f.s.raffle_text, photo: "" }];
@@ -1832,7 +1840,7 @@ setLang(detectLang(BOOT.tgLang));
             <input type="text" id="tfPrz${i}" maxlength="80" autocomplete="off" placeholder="${t("prize_ph", { n: i + 1 })}" value="${esc(x.text || "")}">
             ${imgOk(x.photo) ? `<span class="tf-prz-ph"><img src="${esc(x.photo)}" alt=""><button type="button" class="icon-btn" data-act="tf-prz-del" data-val="${i}" title="${t("delete")}">✕</button></span>`
               : `<label class="tf-prz-add" title="${t("prize_photo")}">📷<input type="file" accept="image/*" data-act="tf-prz-ph" data-val="${i}" hidden></label>`}</div>
-            ${przMode(s) === "mixed" ? `<div class="tf-pt-one">${["", ...PT_KEYS].map(k => `<button type="button" class="tf-pt-b ${(x.by || "") === k ? "on" : ""}" data-act="tf-prz-by" data-val="${i}:${k}">${k ? lgImg(k) : t("pt_none_short")}</button>`).join("")}</div>` : ""}`).join("")}
+            ${przMode(s) === "mixed" ? `<div class="tf-pt-one">${["", ...PT_KEYS].map(k => `<button type="button" class="tf-pt-b ${(k ? ptKeys(x.by).includes(k) : !ptKeys(x.by).length) ? "on" : ""}" data-act="tf-prz-by" data-val="${i}:${k}">${k ? lgImg(k) : t("pt_none_short")}</button>`).join("")}</div>` : ""}`).join("")}
           ${(s.prizes || []).length ? `<p class="tiny" style="margin:6px 0 0;">${t("prize_photo_hint")}</p>` : ""}
         </div>
         <div class="tf-prz"><div class="row" style="align-items:center;gap:10px;"><span class="lbl" style="flex:1;margin:0;">🎲 ${t("rf_open_tab")}</span>
@@ -2430,9 +2438,9 @@ setLang(detectLang(BOOT.tgLang));
       else if (a === "note-toggle") on(() => { state.view.noteOpen = state.view.noteOpen === id ? null : id; render(); });
       else if (a === "prz-zoom") on(() => { const u = el.dataset.url; if (!imgOk(u)) return; const d = document.createElement("div"); d.className = "img-zoom"; d.innerHTML = `<img src="${esc(u)}" alt="">`; d.onclick = () => d.remove(); document.body.appendChild(d); });
       else if (a === "tf-prz-n") el.onchange = () => { readTf(); const n = +el.value; const f = state._tf, m = przMode(f.s); f.s.prizes = Array.from({ length: n }, (_, i) => (f.s.prizes || [])[i] || { text: "", photo: "", by: m === "mixed" ? "" : m }); render(); };
-      else if (a === "tf-prz-mode") on(() => { readTf(); const f = state._tf, m = el.dataset.val; if (m === "mixed") f.s._prz_mode = "mixed"; else { delete f.s._prz_mode; (f.s.prizes || []).forEach(x => x.by = m); } render(); });
-      else if (a === "tf-prz-by") on(() => { readTf(); const [i, k] = el.dataset.val.split(":"), x = (state._tf.s.prizes || [])[+i]; if (x) x.by = k; state._tf.s._prz_mode = "mixed"; render(); });
-      else if (a === "tf-rf-by") on(() => { readTf(); state._tf.s.raffle_by = el.dataset.val; render(); });
+      else if (a === "tf-prz-mode") on(() => { readTf(); const f = state._tf, m = el.dataset.val; if (m === "mixed") f.s._prz_mode = "mixed"; else { const v = ptToggle(przMode(f.s), m); delete f.s._prz_mode; (f.s.prizes || []).forEach(x => x.by = v); } render(); });
+      else if (a === "tf-prz-by") on(() => { readTf(); const [i, k] = el.dataset.val.split(":"), x = (state._tf.s.prizes || [])[+i]; if (x) x.by = ptToggle(x.by || "", k); state._tf.s._prz_mode = "mixed"; render(); });
+      else if (a === "tf-rf-by") on(() => { readTf(); state._tf.s.raffle_by = ptToggle(state._tf.s.raffle_by || "", el.dataset.val); render(); });
       else if (a === "tf-rf-n") el.onchange = () => { readTf(); const n = +el.value, f = state._tf; f.s.raffle_items = Array.from({ length: n }, (_, i) => (f.s.raffle_items || [])[i] || { text: "", photo: "" }); render(); };
       else if (a === "tf-rf-del") on(() => { readTf(); const i = +el.dataset.val; if (state._tf.s.raffle_items[i]) state._tf.s.raffle_items[i].photo = ""; render(); });
       else if (a === "tf-rf-ph") el.onchange = async () => { const fl = el.files && el.files[0]; if (!fl) return; readTf(); const i = +el.dataset.val, f = state._tf;

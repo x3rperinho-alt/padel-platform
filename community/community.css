@@ -1122,7 +1122,7 @@ html[data-theme="light"] .ct2 .ct-bottom { border-top-color: rgba(40,30,20,.08);
 html[data-theme="light"] .t-status.res { color: #B45309; border-color: rgba(180,83,9,.3); background: rgba(245,177,76,.12); }
 /* Skay.ua — свой фон в логотипе, тёмная подложка не нужна; LuPadel в кнопках выбора — на тёмной подложке */
 html[data-theme="light"] .lg-skay { background: none !important; padding: 0 !important; }
-html[data-theme="light"] .tf-pt-b .lg-lupadel, html[data-theme="light"] .prz-pt .lg-lupadel, html[data-theme="light"] .rf-t-by .lg-lupadel { background: #17171B; padding: 3px 6px; border-radius: 6px; box-sizing: content-box; }
+html[data-theme="light"] .tf-pt-b .lg-lupadel, html[data-theme="light"] .prz-pt .lg-lupadel, html[data-theme="light"] .rf-t-by .lg-lupadel, html[data-theme="light"] .tf-pt-b .lg-to4ka, html[data-theme="light"] .prz-pt .lg-to4ka, html[data-theme="light"] .rf-t-by .lg-to4ka { background: #17171B; padding: 3px 6px; border-radius: 6px; box-sizing: content-box; }
 html[data-theme="light"] .tf-pt-b { border-color: rgba(0,0,0,.14); background: rgba(0,0,0,.03); }
 html[data-theme="light"] .tf-pt-b.on { border-color: #E8650A; background: rgba(255,122,26,.12); box-shadow: 0 0 0 1px #E8650A inset; }
 html[data-theme="light"] .adm-tag { color: #B8510A; background: rgba(255,122,26,.12); border-color: rgba(184,81,10,.45); }
@@ -1184,3 +1184,8 @@ html[data-theme="light"] .s-out-list { border-top-color: rgba(40,30,20,.14); }
 .fr-btn { margin-top: 10px; }
 .fr-tags { margin-bottom: 12px; }
 .fr-body p { margin: 0 0 10px; line-height: 1.5; }
+
+/* несколько партнёров у одного приза / розыгрыша (LuPadel + TO4KA) */
+.lg-multi { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.prz-pt .lg-multi { flex-direction: column; align-items: flex-end; gap: 4px; }
+.pt-top .lg-multi .pt-logo { height: 24px; }
