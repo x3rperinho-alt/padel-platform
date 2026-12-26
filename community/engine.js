@@ -418,7 +418,8 @@ export function sfinalStage2(seed, games) {
     { teamA: [a[0], b[1]], teamB: [b[0], a[1]], label: "sf" }, { teamA: [a[0], a[1]], teamB: [b[0], b[1]], label: "sf" }, { teamA: [a[0], b[0]], teamB: [a[1], b[1]], label: "sf" },
     { teamA: [a[2], b[2]], teamB: [a[3], b[3]], label: "s58" }, { teamA: [a[2], a[3]], teamB: [b[2], b[3]], label: "s58" }];
 }
-// итоговые места 1–8. 1–4 — таблица финала четырёх; 5–8 — сумма геймов за весь турнир → победы в матчах за 5–8 → место в сезоне.
+// итоговые места 1–8. 1–4 — таблица финала четырёх. 5–8: если матчей за 5–8 три (круг) — как финал четырёх, только по этим матчам (очки с нуля);
+// если матч один (старый регламент) — сумма геймов за весь турнир → победы в матчах за 5–8 → место в сезоне.
 // Пока финал четырёх не сыгран, порядок предварительный: по группам (A1, B1, A2, B2 …).
 export function sfinalPlaces(seed, games) {
   const grpG = games.filter(g => g.label === "sa" || g.label === "sb"), sf = games.filter(g => g.label === "sf"), m58s = games.filter(g => g.label === "s58");
@@ -426,7 +427,9 @@ export function sfinalPlaces(seed, games) {
   if (!sf.length) return [0, 1, 2, 3].flatMap(i => [T.A[i].id, T.B[i].id]);
   const four = [...new Set(sf.flatMap(g => g.teamA.concat(g.teamB)))];
   const top = sfinalTable(four, sf, seed, true).map(r => r.id);
-  const rest = seed.filter(id => !four.includes(id)), S = sfinalStats(rest, grpG.concat(m58s)), W = sfinalStats(rest, m58s);
+  const rest = seed.filter(id => !four.includes(id));
+  if (m58s.length >= 2) return top.concat(sfinalTable(rest, m58s, seed, true).map(r => r.id));
+  const S = sfinalStats(rest, grpG.concat(m58s)), W = sfinalStats(rest, m58s);
   const low = rest.map(id => S[id]).sort((a, b) => b.pts - a.pts || W[b.id].w - W[a.id].w || seed.indexOf(a.id) - seed.indexOf(b.id)).map(r => r.id);
   return top.concat(low);
 }

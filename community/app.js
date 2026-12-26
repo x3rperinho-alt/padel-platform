@@ -973,9 +973,11 @@ setLang(detectLang(BOOT.tgLang));
     let h = "";
     if (I.sf.length) { const four = [...new Set(I.sf.flatMap(g => g.teamA.concat(g.teamB)))];
       h += `<h4 class="sf-h">👑 ${t("sf_final4")}</h4><p class="tiny sf-note">${t("sf_final4_note")}</p>${tb(sfinalTable(four, I.sf, I.seed, true), { diff: true, medal: true })}`;
-      const low = I.places.slice(4), st = (() => { const gg = sfG(tt, games).filter(g => ["sa", "sb", "s58"].includes(g.label)), S = {}; low.forEach(id => S[id] = { id, pts: 0, pa: 0, w: 0, d: 0, l: 0 }); gg.filter(scoredG).forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, a, b]) => tm.forEach(id => { const x = S[id]; if (!x) return; x.pts += a; x.pa += b; if (a > b) x.w++; else if (a < b) x.l++; else x.d++; }))); const rr = low.map(id => S[id]), W = {}; I.m58s.filter(g => scoredG(g) && g.scoreA !== g.scoreB).forEach(g => (g.scoreA > g.scoreB ? g.teamA : g.teamB).map(sfMapF(tt)).forEach(id => (W[id] = (W[id] || 0) + 1)));
+      const low = I.places.slice(4);
+      if (I.m58s.length >= 2) h += `<h4 class="sf-h">${t("sf_58")}</h4><p class="tiny sf-note">${t("sf_58_note_rr")}</p>${tb(sfinalTable(low, I.m58s, I.seed, true), { diff: true, from: 5 })}`;
+      else { const st = (() => { const gg = sfG(tt, games).filter(g => ["sa", "sb", "s58"].includes(g.label)), S = {}; low.forEach(id => S[id] = { id, pts: 0, pa: 0, w: 0, d: 0, l: 0 }); gg.filter(scoredG).forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, a, b]) => tm.forEach(id => { const x = S[id]; if (!x) return; x.pts += a; x.pa += b; if (a > b) x.w++; else if (a < b) x.l++; else x.d++; }))); const rr = low.map(id => S[id]), W = {}; I.m58s.filter(g => scoredG(g) && g.scoreA !== g.scoreB).forEach(g => (g.scoreA > g.scoreB ? g.teamA : g.teamB).map(sfMapF(tt)).forEach(id => (W[id] = (W[id] || 0) + 1)));
         rr.forEach((r, i) => { const nb = [rr[i - 1], rr[i + 1]].filter(x => x && x.pts === r.pts); if (nb.length) r.tb = nb.some(x => (W[x.id] || 0) !== (W[r.id] || 0)) ? "m58" : "seed"; }); return rr; })();
-      h += `<h4 class="sf-h">${t("sf_58")}</h4><p class="tiny sf-note">${t("sf_58_note")}</p>${tb(st, { from: 5 })}`; }
+      h += `<h4 class="sf-h">${t("sf_58")}</h4><p class="tiny sf-note">${t("sf_58_note")}</p>${tb(st, { from: 5 })}`; } }
     h += `<h4 class="sf-h">${t("sf_group", { g: "A" })}</h4>${tb(I.T.A, { cut: 2 })}<h4 class="sf-h">${t("sf_group", { g: "B" })}</h4>${tb(I.T.B, { cut: 2 })}`;
     return h + `<p class="tiny tb-note">${t("sf_tb_note")}</p>`;
   }
@@ -1709,6 +1711,27 @@ setLang(detectLang(BOOT.tgLang));
     const rows = act.concat(gone);
     return { ts: ts.filter(tt => tGamesOf(tt.id).some(scoredG) && Object.values(by).some(r => r.list.some(x => x.tt === tt))), rows };
   }
+  // финал сезона (сыгран): карточка с итогами во вкладке «Сезон». Ищем финал от начала сезона до месяца после его конца.
+  function seasonFinal(S) {
+    const lim = new Date(new Date(S.end + "T12:00:00").getTime() + 31 * 864e5).toISOString().slice(0, 10);
+    const fin = state.tournaments.find(tt => tt.format === "sfinal" && tt.status === "played" && !isTestT(tt) && tt.date && tt.date >= S.start && tt.date <= lim);
+    if (!fin) return null; const gs = tGamesOf(fin.id); if (!gs.some(scoredG)) return null;
+    const I = sfInfo(fin, gs); if (!I.sf.length) return null;
+    const four = I.places.slice(0, 4), low = I.places.slice(4), pts = {};
+    sfinalTable(four, I.sf, I.seed, true).forEach(r => (pts[r.id] = r.pts));
+    if (I.m58s.length >= 2) sfinalTable(low, I.m58s, I.seed, true).forEach(r => (pts[r.id] = r.pts));
+    return { tt: fin, places: I.places, pts, champ: I.places[0] };
+  }
+  function seasonFinalHtml(F, rows) {
+    if (!F || !rows.some(r => F.places.includes(r.id))) return "";
+    const tt = F.tt;
+    return `<div class="card sf-season"><div class="row" style="justify-content:space-between;align-items:center;gap:8px;"><h3 style="margin:0;">🏆 ${t("s_fin_title")}</h3><button class="btn sm ghost" data-act="open-t-tab" data-id="${tt.id}">${t("s_fin_open")}</button></div>
+      <div class="tiny" style="margin-top:4px;">${dateFmt(tt.date)}${tt.s.place ? " · " + esc(tt.s.place) : ""}</div>
+      <div class="sf-champ"><span class="sf-champ-k">👑 ${t("s_fin_champ")}</span><span class="lb-p" data-act="open-profile" data-id="${F.champ}">${avatarHtml(F.champ, 32)}<b class="plink">${esc(pname(F.champ))}</b></span></div>
+      <table class="tbl sf-tbl" style="margin-top:8px;"><tr><th></th><th>${t("players")}</th><th title="${esc(t("sf_games_t"))}">${t("sf_games")}</th></tr>
+      ${F.places.map((id, i) => `${i === 4 ? `<tr class="s-cut"><td colspan="3"><span>${t("sf_58")}</span></td></tr>` : ""}<tr class="${meCls(id)}"><td><span class="pos-badge ${medalCls(i + 1)}">${i + 1}</span></td><td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${id}">${avatarHtml(id, 24)}<span class="plink">${esc(pname(id))}</span>${lblHtml(id)}</span></td><td class="lb-elo">${F.pts[id] != null ? F.pts[id] : "—"}</td></tr>`).join("")}</table>
+      <p class="tiny" style="margin:8px 0 0;">${t("s_fin_note")}</p></div>`;
+  }
   const ptsWord = n => t(n % 10 === 1 && n % 100 !== 11 ? "pt1" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "pt2" : "pt5", { n });
   function viewSeason() {
     const S = curSeason(), me = myPlayer();
@@ -1718,7 +1741,7 @@ setLang(detectLang(BOOT.tgLang));
     let lg = state.view.sLeague;
     if (!lg) { const mine = me && tabs.find(x => x.rows.some(r => r.id === me.id)); lg = mine ? mine.lg : "D"; }
     const cur = tabs.find(x => x.lg === lg), rows = cur.rows, F = S.finalists, actN = rows.filter(r => !r.off).length;
-    const myRow = me && rows.find(r => r.id === me.id), cut = rows.filter(r => !r.off)[F - 1];
+    const myRow = me && rows.find(r => r.id === me.id), cut = rows.filter(r => !r.off)[F - 1], SF = seasonFinal(S), champ = SF && SF.champ;
     let myCard;
     if (myRow && myRow.off) {
       myCard = `<div class="card s-me"><div class="s-me-pos un s-me-off">—</div>
@@ -1739,7 +1762,7 @@ setLang(detectLang(BOOT.tgLang));
         return `${k === F && actN > F ? `<tr class="s-cut"><td colspan="4"><span>${t("s_final_zone", { n: F })}</span></td></tr>` : ""}${k === actN && r.off ? `<tr class="s-cut s-off-cut"><td colspan="4"><span>${t("s_off_zone")}</span></td></tr>` : ""}
         <tr class="s-row ${isMe ? "me" : ""} ${r.z ? "z" : ""} ${r.off ? "off" : ""}" data-act="s-open" data-id="${r.id}">
           <td><span class="pos-badge ${r.off ? "" : medalCls(r.pos)}">${r.off ? "—" : r.pos}</span></td>
-          <td class="lb-name"><span class="lb-p">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}</span>${r.off ? `<div class="tiny s-off-tag">${t("s_off_tag", { d: dateFmt(r.off) })}</div>` : ""}</td>
+          <td class="lb-name"><span class="lb-p">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}${champ === r.id ? `<span class="s-champ" title="${esc(t("s_fin_champ"))}">👑</span>` : ""}</span>${r.off ? `<div class="tiny s-off-tag">${t("s_off_tag", { d: dateFmt(r.off) })}</div>` : ""}</td>
           <td>${r.n}</td><td class="lb-elo">${r.pts}<span class="s-chev ${open ? "open" : ""}">›</span></td></tr>
         ${open ? `<tr class="s-open-row"><td colspan="4">${detail(r)}<div class="s-det-foot"><span class="tiny">${t("s_total")}</span><b>${ptsWord(r.pts)}</b></div>
           <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap;"><button class="btn sm ghost" data-act="open-profile" data-id="${r.id}">${t("open_profile_btn")}</button>${isAdmin() ? `${r.off ? `<button class="btn sm ghost" data-act="s-on" data-id="${r.id}">↩ ${t("s_on_btn")}</button>` : `<button class="btn sm ghost" data-act="s-off" data-id="${r.id}">⏸ ${t("s_off_btn")}</button>`}<button class="btn sm ghost" data-act="s-out" data-id="${r.id}" data-val="${lg}">${lg === "D" ? "⇧ " + t("s_out_btn_D") : "✕ " + t("s_out_btn", { lg })}</button>` : ""}</div></td></tr>` : ""}`; }).join("")}</table>`
@@ -1772,6 +1795,7 @@ setLang(detectLang(BOOT.tgLang));
           <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_tie_note")}</p>
         </div>` : ""}</div>
       ${lgChips}
+      ${seasonFinalHtml(SF, rows)}
       ${myCard}
       <div class="card">${table}${isAdmin() && Object.keys(seasonOut(S, lg)).length ? `<div class="s-out-list"><div class="tiny" style="margin-bottom:6px;">${t("s_out_title", { lg })}</div>${Object.entries(seasonOut(S, lg)).map(([pid, d]) => `<div class="row s-out-row"><span class="lb-p">${avatarHtml(pid, 24)}<span>${esc(pname(pid))}</span><span class="tiny">${t("s_out_since", { d: dateFmt(d) })}</span></span><button class="btn sm ghost" data-act="s-back" data-id="${pid}" data-val="${lg}">↩ ${t("s_back")}</button></div>`).join("")}</div>` : ""}</div>`;
   }
