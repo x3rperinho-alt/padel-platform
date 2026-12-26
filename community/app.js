@@ -938,7 +938,7 @@ setLang(detectLang(BOOT.tgLang));
     return ids.slice().sort((a, b) => (pos[a] ?? 1e6) - (pos[b] ?? 1e6) || el(b) - el(a));
   }
   const sfInfo = (tt, games0) => { const seed = sfSeed(tt), games = sfG(tt, games0), gg = games.filter(g => g.label === "sa" || g.label === "sb");
-    return { seed, T: sfinalGroupTables(seed, gg), sf: games.filter(g => g.label === "sf"), m58: games.find(g => g.label === "s58"), places: sfinalPlaces(seed, games), groupsDone: gg.length === 6 && gg.every(scoredG) }; };
+    return { seed, T: sfinalGroupTables(seed, gg), sf: games.filter(g => g.label === "sf"), m58: games.find(g => g.label === "s58"), m58s: games.filter(g => g.label === "s58"), places: sfinalPlaces(seed, games), groupsDone: gg.length === 6 && gg.every(scoredG) }; };
   // группы сыграны → матч за 5–8 и финал четырёх; поправили счёт в группе, а вторая стадия ещё не начата — пересобираем составы
   // изменит ли счёт a:b матча группы составы второй стадии, где уже есть счета
   function sfConflict(tt, g, a, b) {
@@ -953,10 +953,11 @@ setLang(detectLang(BOOT.tgLang));
     const gs = tGamesOf(tt.id), I = sfInfo(tt, gs); if (!I.groupsDone) return;
     const nx = sfinalStage2(I.seed, sfG(tt, gs)), ex = gs.filter(g => g.label === "s58" || g.label === "sf").sort((a, b) => a.round - b.round), upd = [], f = sfMapF(tt);
     const diff = nx.some((m, i) => ex[i] && (ex[i].teamA.map(f).join() !== m.teamA.join() || ex[i].teamB.map(f).join() !== m.teamB.join()));
-    const put = (clr) => nx.forEach((m, i) => { const g = ex[i]; if (g && (clr || g.teamA.map(f).join() !== m.teamA.join() || g.teamB.map(f).join() !== m.teamB.join())) { g.teamA = m.teamA; g.teamB = m.teamB; if (clr) { g.scoreA = null; g.scoreB = null; } upd.push(g); } });
+    const put = (clr) => nx.forEach((m, i) => { const g = ex[i]; if (g && g.label === m.label && (clr || g.teamA.map(f).join() !== m.teamA.join() || g.teamB.map(f).join() !== m.teamB.join())) { g.teamA = m.teamA; g.teamB = m.teamB; if (clr) { g.scoreA = null; g.scoreB = null; } upd.push(g); } });
     let msg = "sf_stage2_ready";
     if (!ex.length) nx.forEach((m, i) => { const g = { id: freshGameId(tt.id, 7 + i, 1), tournamentId: tt.id, round: 7 + i, ...courtOf(tt.s.court_nums, 1), teamA: m.teamA, teamB: m.teamB, scoreA: null, scoreB: null, label: m.label }; upd.push(g); state.games.push(g); });
-    else if (!diff) return;
+    else if (!diff) { if (ex.length >= nx.length) return; // старый турнир без новых матчей за 5–8 — досоздаём недостающие в конец
+      const r0 = Math.max(...gs.map(g => g.round)); nx.slice(ex.length).forEach((m, i) => { const g = { id: freshGameId(tt.id, r0 + 1 + i, 1), tournamentId: tt.id, round: r0 + 1 + i, ...courtOf(tt.s.court_nums, 1), teamA: m.teamA, teamB: m.teamB, scoreA: null, scoreB: null, label: m.label }; upd.push(g); state.games.push(g); }); }
     else if (ex.every(g => !scoredG(g))) { put(false); msg = "sf_restaged"; }
     // во второй стадии уже есть счета, а выход из групп изменился — спрашиваем
     else if (pre || await ask(t("sf_restage_q"))) { put(true); msg = "sf_restaged_clr"; }
@@ -972,8 +973,8 @@ setLang(detectLang(BOOT.tgLang));
     let h = "";
     if (I.sf.length) { const four = [...new Set(I.sf.flatMap(g => g.teamA.concat(g.teamB)))];
       h += `<h4 class="sf-h">👑 ${t("sf_final4")}</h4><p class="tiny sf-note">${t("sf_final4_note")}</p>${tb(sfinalTable(four, I.sf, I.seed, true), { diff: true, medal: true })}`;
-      const low = I.places.slice(4), st = (() => { const gg = sfG(tt, games).filter(g => ["sa", "sb", "s58"].includes(g.label)), S = {}; low.forEach(id => S[id] = { id, pts: 0, pa: 0, w: 0, d: 0, l: 0 }); gg.filter(scoredG).forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, a, b]) => tm.forEach(id => { const x = S[id]; if (!x) return; x.pts += a; x.pa += b; if (a > b) x.w++; else if (a < b) x.l++; else x.d++; }))); const rr = low.map(id => S[id]), win = I.m58 && scoredG(I.m58) && I.m58.scoreA !== I.m58.scoreB ? (I.m58.scoreA > I.m58.scoreB ? I.m58.teamA : I.m58.teamB).map(sfMapF(tt)) : [];
-        rr.forEach((r, i) => { const nb = [rr[i - 1], rr[i + 1]].filter(x => x && x.pts === r.pts); if (nb.length) r.tb = nb.some(x => win.includes(x.id) !== win.includes(r.id)) ? "m58" : "seed"; }); return rr; })();
+      const low = I.places.slice(4), st = (() => { const gg = sfG(tt, games).filter(g => ["sa", "sb", "s58"].includes(g.label)), S = {}; low.forEach(id => S[id] = { id, pts: 0, pa: 0, w: 0, d: 0, l: 0 }); gg.filter(scoredG).forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, a, b]) => tm.forEach(id => { const x = S[id]; if (!x) return; x.pts += a; x.pa += b; if (a > b) x.w++; else if (a < b) x.l++; else x.d++; }))); const rr = low.map(id => S[id]), W = {}; I.m58s.filter(g => scoredG(g) && g.scoreA !== g.scoreB).forEach(g => (g.scoreA > g.scoreB ? g.teamA : g.teamB).map(sfMapF(tt)).forEach(id => (W[id] = (W[id] || 0) + 1)));
+        rr.forEach((r, i) => { const nb = [rr[i - 1], rr[i + 1]].filter(x => x && x.pts === r.pts); if (nb.length) r.tb = nb.some(x => (W[x.id] || 0) !== (W[r.id] || 0)) ? "m58" : "seed"; }); return rr; })();
       h += `<h4 class="sf-h">${t("sf_58")}</h4><p class="tiny sf-note">${t("sf_58_note")}</p>${tb(st, { from: 5 })}`; }
     h += `<h4 class="sf-h">${t("sf_group", { g: "A" })}</h4>${tb(I.T.A, { cut: 2 })}<h4 class="sf-h">${t("sf_group", { g: "B" })}</h4>${tb(I.T.B, { cut: 2 })}`;
     return h + `<p class="tiny tb-note">${t("sf_tb_note")}</p>`;
@@ -1600,8 +1601,8 @@ setLang(detectLang(BOOT.tgLang));
   async function finishRun(tid) {
     const tt = byId(state.tournaments, tid), gs = tGamesOf(tid), open = gs.filter(g => !scoredG(g));
     if (open.length === gs.length) { toast(t("no_scores_yet")); return; }
-    const sfOpen = tt.format === "sfinal" && (gs.filter(g => g.label === "sf" || g.label === "s58").length < 4 || gs.some(g => (g.label === "sf" || g.label === "s58") && !scoredG(g)));
-    if (!(await ask(sfOpen ? t("sf_finish_q", { n: 10 - gs.filter(scoredG).length }) : open.length ? t("finish_confirm_open", { n: open.length }) : t("finish_confirm")))) return;
+    const st2 = gs.filter(g => g.label === "sf" || g.label === "s58"), sfOpen = tt.format === "sfinal" && (st2.length < 6 || st2.some(g => !scoredG(g)));
+    if (!(await ask(sfOpen ? t("sf_finish_q", { n: st2.filter(g => !scoredG(g)).length + Math.max(0, 6 - st2.length) }) : open.length ? t("finish_confirm_open", { n: open.length }) : t("finish_confirm")))) return;
     try { await db.deleteGames(open.map(g => g.id)); await db.saveTournament(tRow(tt, { status: "played" })); await db.addLog("Завершив турнір: " + tt.name).catch(() => {});
       state.view.liveRound = null; state.view.roundsOpen = null; window.scrollTo(0, 0); await reload(); toast(t("finished_toast")); } catch (e) { err(e); }
   }
