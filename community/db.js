@@ -1,5 +1,43 @@
 // Слой данных коммьюнити: вход, загрузка лиги, точечные операции (без diff-sync — каждое действие сразу в базу).
-import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm";
+// Библиотека Supabase лежит у нас (раньше грузилась с cdn.jsdelivr.net — на мобильном интернете тот сервер мог не отвечать, и приложение не открывалось).
+import { createClient } from "./vendor/supabase.js";
+
+// Два пути до базы: через наш домен (/sb → прокси Cloudflare) и напрямую на *.supabase.co.
+// Сначала — через наш домен: раз страница открылась, он доступен. Если путь не сработал — пробуем другой и запоминаем рабочий.
+// Записи (POST/PATCH/DELETE) повторяем другим путём только когда запрос точно не дошёл (ошибка сети), а не по таймауту — чтобы не задвоить.
+function makeSmartFetch(direct) {
+  const nfetch = window.fetch.bind(window), RK = "c048_route", PROXY = location.origin + "/sb";
+  // на github.io нашего прокси /sb нет — там сразу ходим к базе напрямую
+  const local = !/^https:$/.test(location.protocol) || /^(localhost|127\.|192\.168\.)/.test(location.hostname) || /\.github\.io$/.test(location.hostname);
+  const saved = (() => { try { const v = JSON.parse(localStorage.getItem(RK) || "null"); return v && Date.now() - v.at < 6 * 3600e3 ? v.r : null; } catch (e) { return null; } })();
+  let route = local ? "direct" : saved || "proxy";
+  const remember = r => { route = r; try { localStorage.setItem(RK, JSON.stringify({ r, at: Date.now() })); } catch (e) {} };
+  async function attempt(r, url, init, ms) {
+    const ac = new AbortController(), outer = init.signal;
+    if (outer) { if (outer.aborted) ac.abort(); else outer.addEventListener("abort", () => ac.abort(), { once: true }); }
+    let timedOut = false; const tm = setTimeout(() => { timedOut = true; ac.abort(); }, ms);
+    try {
+      const res = await nfetch(r === "proxy" ? PROXY + url.slice(direct.length) : url, { ...init, signal: ac.signal });
+      if (r === "proxy" && !res.headers.get("x-048-proxy")) { const e = new Error("proxy unavailable"); e.notSent = true; throw e; }
+      return res;
+    } catch (e) { if (timedOut) e.timedOut = true; throw e; }
+    finally { clearTimeout(tm); }
+  }
+  return async (input, init = {}) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!url.startsWith(direct) || local) return nfetch(input, init);
+    const method = String(init.method || (input && input.method) || "GET").toUpperCase(), safe = method === "GET" || method === "HEAD";
+    const first = route, second = first === "proxy" ? "direct" : "proxy";
+    try { return await attempt(first, url, init, safe ? 20000 : 45000); }
+    catch (e) {
+      if (init.signal && init.signal.aborted) throw e;
+      if (!safe && e.timedOut && !e.notSent) throw e;
+      if (init.body && typeof ReadableStream !== "undefined" && init.body instanceof ReadableStream) throw e;
+      const res = await attempt(second, url, init, safe ? 30000 : 45000);
+      remember(second); return res;
+    }
+  };
+}
 
 export function createDb(cfg) {
   // Хранилище сессии: память + localStorage. В Telegram на iPhone localStorage иногда не сохраняет данные,
@@ -10,7 +48,7 @@ export function createDb(cfg) {
     setItem: (k, v) => { mem[k] = v; try { localStorage.setItem(k, v); } catch (e) {} },
     removeItem: k => { delete mem[k]; try { localStorage.removeItem(k); } catch (e) {} },
   };
-  const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storage } });
+  const sb = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storage }, global: { fetch: makeSmartFetch(cfg.SUPABASE_URL.replace(/\/$/, "")) } });
   const L = cfg.LEAGUE;
   // Подстраховка: если сессия всё же пропала, а мы внутри Telegram — тихо входим заново тем же initData и повторяем действие
   let tgInitData = null;

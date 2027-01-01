@@ -2,7 +2,7 @@
 import { t } from "./i18n.js";
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const view = () => document.getElementById("view");
-function screen(html) { view().innerHTML = `<div class="card" style="margin-top:24px;">${html}</div>`; }
+function screen(html) { view().innerHTML = `<div class="card" style="margin-top:24px;">${html}</div>`; if (!/<p class="tiny">…<\/p>/.test(html)) window.__048ok = true; }
 
 function loginScreen(db) {
   return new Promise(resolve => {

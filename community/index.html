@@ -7,18 +7,19 @@
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0A0A0B">
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="preconnect" href="https://unuisrosuztjtpdcchin.supabase.co" crossorigin>
-<link rel="modulepreload" href="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm">
+<script>
+// Сразу говорим Telegram «страница открылась»: иначе он держит свою заглушку (серые квадраты), пока не загрузится всё приложение.
+try { if (window.Telegram && Telegram.WebApp) { Telegram.WebApp.ready(); Telegram.WebApp.expand(); } } catch (e) {}
+</script>
+<link rel="modulepreload" href="vendor/supabase.js">
 <link rel="modulepreload" href="config.js">
 <link rel="modulepreload" href="db.js">
 <link rel="modulepreload" href="auth.js">
 <link rel="modulepreload" href="i18n.js">
 <link rel="modulepreload" href="engine.js">
 <link rel="modulepreload" href="games.js">
-<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/manrope-cyrillic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="community.css">
 </head>
@@ -41,5 +42,18 @@
 </nav>
 <div id="toast" class="toast"></div>
 <script type="module" src="app.js"></script>
+<script>
+// Страховка: если за 15 секунд приложение так и не открылось (плохой интернет) — показываем кнопку «Повторить», а не пустой экран.
+setTimeout(function () {
+  if (window.__048ok) return;
+  var l = "uk"; try { l = localStorage.getItem("lang") || "uk"; } catch (e) {}
+  var T = { uk: ["Не вдається завантажити", "Схоже, інтернет зараз повільний. Спробуй ще раз.", "Спробувати ще раз"],
+            ru: ["Не получается загрузить", "Похоже, интернет сейчас медленный. Попробуй ещё раз.", "Попробовать ещё раз"],
+            en: ["Can't load", "Looks like the connection is slow. Please try again.", "Try again"] }[l] || ["Не вдається завантажити", "Схоже, інтернет зараз повільний. Спробуй ще раз.", "Спробувати ще раз"];
+  var v = document.getElementById("view"); if (!v) return;
+  v.innerHTML = '<div class="card" style="margin-top:24px;text-align:center;"><h3>' + T[0] + '</h3><p class="tiny">' + T[1] + '</p><button class="btn" id="retryBoot" style="margin-top:12px;">' + T[2] + '</button></div>';
+  document.getElementById("retryBoot").onclick = function () { location.reload(); };
+}, 15000);
+</script>
 </body>
 </html>

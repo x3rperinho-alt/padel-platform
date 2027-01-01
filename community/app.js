@@ -2725,5 +2725,5 @@ setLang(detectLang(BOOT.tgLang));
   // ссылка из бота: ?g=<id> (личка, кнопка web_app) или startapp=g_<id> (кнопка в группе) — сразу открыть игру
   try { const sp = tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.start_param, gq = new URLSearchParams(location.search).get("g") || (sp && /^g_/.test(sp) ? sp.slice(2) : null); const gt = gq && byId(state.tournaments, gq);
     if (gt && isGameT(gt)) { state.tab = "games"; if (gt.s.kind === "ftour") state.view.t = gt.id; else state.view.g = gt.id; } } catch (e) {}
-  render();
+  render(); window.__048ok = true;
 })();
