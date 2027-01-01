@@ -2,7 +2,7 @@
 import { CONFIG } from "./config.js";
 import { createDb } from "./db.js";
 import { bootstrap, saveCache } from "./auth.js";
-import { americanoSchedule, americanoNext, teamNextRound, defaultAmericanoRounds, mexicanoRound, swissRound, kotcRound, kotcFinal, balanceTeams, roundRobinSchedule, playerTable, teamTable, playoffFirst, playoffNext, playoffPlaces, isBracket } from "./engine.js";
+import { courtMix, americanoSchedule, americanoNext, teamNextRound, defaultAmericanoRounds, mexicanoRound, swissRound, kotcRound, kotcFinal, balanceTeams, roundRobinSchedule, playerTable, teamTable, playoffFirst, playoffNext, playoffPlaces, isBracket, sfinalGroupGames, sfinalGroupTables, sfinalStage2, sfinalTable, sfinalPlaces, gpoMakeGroups, gpoGroupRounds, gpoState, gpoPlaces, gpoParseLabel, gpoPreview } from "./engine.js";
 import { t, setLang, getLang, detectLang, LANGS, dateFmt, quiz, quizLevel, quizElo } from "./i18n.js";
 import { createGames, timeRangeHtml, shiftEnd } from "./games.js";
 
@@ -43,6 +43,10 @@ setLang(detectLang(BOOT.tgLang));
   const meCls = id => { const m = myPlayer(); return m && m.id === id ? "me" : ""; }; // своя строка в списках — подсвечена
   // дружеский турнир из вкладки «Игры» ведёт тот, кто его создал (плюс админы)
   const canEditT = tt => canEdit() || (!!tt && !!tt.s && tt.s.kind === "ftour" && tt.status !== "played" && !!myPlayer() && tt.s.created_by === myPlayer().id); // после завершения — только админ (как в базе)
+  // форматы, которые видит организатор: «Финал сезона», «King of the Court + финал» и старый «Плей-офф» — только для админов и редакторов 048 (уже выбранный формат не прячем)
+  const STAFF_F = ["sfinal", "kotc_am", "playoff"], FMT_ALL = ["americano", "team_americano", "mexicano", "swiss", "kotc_am", "kotc", "playoff", "gpo", "sfinal"];
+  const fmtAllowed = (list, cur) => list.filter(x => !STAFF_F.includes(x) || canEdit() || x === cur);
+  const fmtRulesBtn = cur => `<button type="button" class="btn sm ghost fr-btn" data-act="fmt-rules" data-val="${cur}">📖 ${t("fmt_rules_btn")}</button>`;
   const isGameT = tt => !!(tt && tt.s && ["match", "friendly", "ftour"].includes(tt.s.kind));
   // тестовый турнир: видят только админы; в Эло, статистику, ачивки, сезон и скидки не идёт
   const isTestT = tt => !!(tt && tt.s && tt.s.test);
@@ -143,7 +147,9 @@ setLang(detectLang(BOOT.tgLang));
     const tst = testIds();
     return state.games.filter(g => !tst.has(g.tournamentId)).sort((a, b) => (tOrder[a.tournamentId] || 0) - (tOrder[b.tournamentId] || 0) || a.round - b.round || (a.court || 0) - (b.court || 0));
   }
-  function computeElo() {
+  // Эло пересчитывается один раз за перерисовку экрана, а не в каждом блоке заново
+  let _inR = false; function computeElo() { return _inR ? Enow() : computeElo0(); }
+  function computeElo0() {
     const r = {}, tp = {}, st = {}, seq = {}, adj = {};
     state.players.forEach(p => { r[p.id] = p.eloStart || 1500; tp[p.id] = new Set(); st[p.id] = { g: 0, w: 0, l: 0, d: 0 }; });
     // ручные правки админа: «после турнира X Эло игрока = N»
@@ -152,7 +158,7 @@ setLang(detectLang(BOOT.tgLang));
     applyOv(null);
     // игры вкладки «Игры»: дружеский матч, отменённая игра и оспоренный счёт (пока админ не решил) в Эло не идут
     const tInfo = {}; state.tournaments.forEach(tt => tInfo[tt.id] = tt);
-    const noElo = tt => !!tt && !!tt.s && (tt.s.kind === "friendly" || tt.status === "cancelled" || (!!tt.s.dispute && !tt.s.dispute.done));
+    const noElo = tt => !!tt && (tt.format === "sfinal" || (!!tt.s && (tt.s.kind === "friendly" || tt.status === "cancelled" || (!!tt.s.dispute && !tt.s.dispute.done))));
     // у матча 2×2 победитель — по сетам (в самой игре хранится сумма геймов, от неё — бонус за разницу)
     const setsRes = tt => { const ss = tt && tt.s && tt.s.kind === "match" && tt.s.sets; if (!ss || !ss.length) return null; let a = 0, b = 0; ss.forEach(([x, y]) => { if (x > y) a++; else if (y > x) b++; }); return a > b ? 1 : a < b ? 0 : null; };
     const byT = {}; orderedGames().forEach(g => { if (g.scoreA == null || g.scoreB == null || g.scoreA + g.scoreB <= 0) return; if (noElo(tInfo[g.tournamentId])) return; (byT[g.tournamentId] = byT[g.tournamentId] || []).push(g); });
@@ -196,29 +202,47 @@ setLang(detectLang(BOOT.tgLang));
   const HOME_IC = `<svg class="home-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10.5 12 3.5l8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M12 11.5v5M9.5 14h5"/></svg>`;
   const SIL = `<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="24" r="12"/><path d="M8 60c2-14 12-22 24-22s22 8 24 22z"/></svg>`;
   const avatarHtml = (pid, sz) => { const p = byId(state.players, pid); sz = sz || 44; return p && p.avatar ? `<span class="avatar" style="width:${sz}px;height:${sz}px;"><img src="${esc(p.avatar)}" alt=""></span>` : `<span class="avatar ph" style="width:${sz}px;height:${sz}px;">${SIL}</span>`; };
+  const roleName = r => { const k = "role_" + r, v = t(k); return v !== k ? v : (r || "—"); };
   const pname = pid => { const p = byId(state.players, pid); return p ? p.name : "?"; };
   // ---------- партнёр (LuPadel): ссылки и переключатели живут в leagues.settings.partner, правит админ ----------
   const PARTNER_DEF = { name: "LuPadel", shop: "https://lupadel.olx.ua/uk/home/", consult: "", season: true };
   const partner = () => ({ ...PARTNER_DEF, ...(((state.league || {}).partner) || {}) });
   const httpsOk = u => /^https:\/\/[^\s"'<>]+$/.test(u || "");
   // партнёры призов: кто дал приз — у каждого приза свой (by), у розыгрыша — raffle_by. Старые турниры: partner_prizes → всё от LuPadel
-  const PT_KEYS = ["lupadel", "skay"];
-  const ptOf = k => k === "lupadel" ? { key: k, ...partner(), logo: "lupadel.svg" } : k === "skay" ? { key: k, name: "Skay.ua", shop: "https://skay.ua/", ...((((state.league || {}).partners) || {}).skay || {}), logo: "skay.png" } : null;
-  const lgImg = (k, cls) => { const P = ptOf(k); return P ? `<img class="lg lg-${k} ${cls || ""}" src="${P.logo}" alt="${esc(P.name)}">` : ""; };
+  // by может быть списком через «+» (lupadel+to4ka) — приз / розыгрыш от нескольких партнёров сразу
+  const PT_KEYS = ["lupadel", "to4ka", "skay"];
+  const PT_DEF = { skay: { name: "Skay.ua", shop: "https://skay.ua/", logo: "skay.png" }, to4ka: { name: "TO4KA", shop: "https://www.instagram.com/to4ka_odesa/", logo: "to4ka.png" } };
+  const ptKeys = b => [...new Set(String(b || "").split("+"))].filter(k => PT_KEYS.includes(k));
+  const ptOf = k => k === "lupadel" ? { key: k, ...partner(), logo: "lupadel.svg" } : PT_DEF[k] ? { key: k, ...PT_DEF[k], ...((((state.league || {}).partners) || {})[k] || {}), logo: PT_DEF[k].logo } : null;
+  const lgImg = (k, cls) => { if (String(k || "").includes("+")) return `<span class="lg-multi">${ptKeys(k).map(x => lgImg(x, cls)).join("")}</span>`;
+    const P = ptOf(k); return P ? `<img class="lg lg-${k} ${cls || ""}" src="${P.logo}" alt="${esc(P.name)}">` : ""; };
   const przBy = (tt, x) => x && x.by !== undefined ? (x.by || "") : (tt.s.partner_prizes ? "lupadel" : "");
   const rfBy = tt => tt.s.raffle_by !== undefined ? (tt.s.raffle_by || "") : (tt.s.partner_prizes ? "lupadel" : "");
-  function tPartners(tt) { const out = [], add = k => { if (k && !out.includes(k)) out.push(k); };
+  function tPartners(tt) { const out = [], add = b => ptKeys(b).forEach(k => { if (!out.includes(k)) out.push(k); });
     (tt.s.prizes || []).filter(x => x && (x.text || x.photo)).forEach(x => add(przBy(tt, x)));
     if ((tt.s.raffle_items || []).length || tt.s.raffle_text) add(rfBy(tt));
     if (!out.length && tt.s.partner_prizes && !(tt.s.prizes || []).some(x => x && (x.text || x.photo))) add("lupadel");
     return out; }
   // ссылки партнёра: у LuPadel счётчик кликов (shop/consult), у остальных — просто ссылка
-  const ptLinks = (k, where, tid, named) => { const P = ptOf(k); if (!P) return "";
+  const ptLinks = (k, where, tid, named) => { if (String(k || "").includes("+")) return ptKeys(k).map(x => ptLinks(x, where, tid, true)).join("");
+    const P = ptOf(k); if (!P) return "";
     const b = (u, l, kind) => httpsOk(u) ? `<button class="btn sm" data-act="open-link" data-url="${esc(u)}"${k === "lupadel" ? ` data-pt="${kind}" data-ptw="${where}" data-ptt="${esc(tid || "")}"` : ""}>${l}${named ? " " + esc(P.name) : ""} ↗</button>` : "";
     return b(P.shop, t("p_shop"), "shop") + (k === "lupadel" ? b(P.consult, t("p_consult"), "consult") : ""); };
-  // квадратик «призы от …» на карточках
-  const ptSquare = (tt, where) => { const ks = tPartners(tt); if (!ks.length) return ""; const P0 = ptOf(ks[0]);
-    return `<button type="button" class="t-row-pt" data-act="open-link" data-url="${esc(httpsOk(P0.shop) ? P0.shop : "")}"${ks[0] === "lupadel" ? ` data-pt="shop" data-ptw="${where}" data-ptt="${esc(tt.id)}"` : ""}><span>${t("prizes_by_short")}</span>${ks.map(k => lgImg(k)).join("")}</button>`; };
+  // квадратик «призы от …» на карточках: у каждого партнёра своя кнопка со своей ссылкой
+  const ptBtn = (k, where, tt, label) => { const P = ptOf(k); if (!P) return "";
+    return `<button type="button" class="t-row-pt" data-act="open-link" data-url="${esc(httpsOk(P.shop) ? P.shop : "")}"${k === "lupadel" ? ` data-pt="shop" data-ptw="${where}" data-ptt="${esc(tt.id)}"` : ""}>${label ? `<span>${t("prizes_by_short")}</span>` : ""}${lgImg(k)}</button>`; };
+  const ptSquare = (tt, where) => { const ks = tPartners(tt); if (!ks.length) return ""; if (ks.length === 1) return ptBtn(ks[0], where, tt, true);
+    return `<div class="t-row-pts"><span class="t-row-pts-l">${t("prizes_by_short")}</span>${ks.map(k => ptBtn(k, where, tt, false)).join("")}</div>`; };
+  // постоянные партнёры сезона — плашка под шапкой на всех вкладках (логотипы кликабельные, клики LuPadel считаются)
+  const BAR_PT = ["lupadel", "to4ka"];
+  const BAR_DARK = { lupadel: "lupadel-dark.svg", to4ka: "to4ka-dark.png" };
+  function ptBar() { const el = document.getElementById("ptBar"); if (!el) return;
+    const ks = ((((state.league || {}).bar_partners)) || BAR_PT).filter(k => ptOf(k));
+    if (!ks.length) { el.hidden = true; return; }
+    const html = `<span class="ptb-k">${t("ptbar")}</span><span class="ptb-l">${ks.map((k, i) => { const P = ptOf(k), u = httpsOk(P.shop) ? P.shop : "";
+      const img = `<img class="ptb-i lg-${k} th-d" src="${P.logo}" alt="${esc(P.name)}">${BAR_DARK[k] ? `<img class="ptb-i lg-${k} th-l" src="${BAR_DARK[k]}" alt="${esc(P.name)}">` : ""}`;
+      return (i ? `<i class="ptb-x">×</i>` : "") + (u ? `<button type="button" class="ptb-b" data-act="open-link" data-url="${esc(u)}"${k === "lupadel" ? ` data-pt="shop" data-ptw="bar"` : ""}>${img}</button>` : `<span class="ptb-b">${img}</span>`); }).join("")}</span>`;
+    if (el._h !== html) { el.innerHTML = html; el._h = html; } el.hidden = false; }
   function partnerHtml(kind, tid) {
     const P = partner(), btn = (u, l, k) => httpsOk(u) ? `<button class="btn sm" data-act="open-link" data-url="${esc(u)}" data-pt="${k}" data-ptw="${kind}" data-ptt="${esc(tid || "")}">${l} ↗</button>` : "";
     const links = btn(P.shop, t("p_shop"), "shop") + btn(P.consult, t("p_consult"), "consult");
@@ -292,7 +316,7 @@ setLang(detectLang(BOOT.tgLang));
   const myReg = tid => { const me = myPlayer(); return me ? regsOf(tid).find(r => r.playerId === me.id) : null; };
   // подходит ли турнир по уровню текущему игроку (null — уровень ещё не подтверждён)
   // текущий уровень игрока = текущее Эло / 1000 (с учётом турниров и правок админа); кеш сбрасывается на каждом render()
-  let _EC = null; const Enow = () => _EC || (_EC = computeElo());
+  let _EC = null; const Enow = () => _EC || (_EC = computeElo0());
   const lvNow = pOrId => { const p = typeof pOrId === "string" ? byId(state.players, pOrId) : pOrId; if (!p || (p.level == null && p.levelStatus !== "ok")) return p ? p.level : null; const r = Enow().ratings[p.id]; return r != null ? Math.round(r) / 1000 : p.level; };
   const fitsLevel = tt => { const me = myPlayer(); if (!me || me.level == null || me.levelStatus !== "ok") return null; const lv = lvNow(me);
     const a = tt.s.level_min, b = tt.s.level_max; return (a == null || lv >= +a) && (b == null || lv <= +b); };
@@ -544,13 +568,13 @@ setLang(detectLang(BOOT.tgLang));
     const tid = tt.id, E = computeElo();
     // история: таблица «после раунда N» (по умолчанию — итог); статистика и призы ниже — всегда за весь турнир
     const H = histInfo(tt, tGames), hG = upToG(tGames, H.upTo) || tGames, pG = upToG(tGames, H.prev);
-    const rowsOf = gs => { const row = {}; const R = id => row[id] = row[id] || { id, pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0 };
-      gs.forEach(g => { [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([team, own, opp]) => team.forEach(id => { const r = R(id); r.g++; r.pts += own; r.pa += opp; if (own > opp) r.w++; else if (own < opp) r.l++; else r.d++; })); });
-      let rr = Object.values(row).sort((a, b) => b.pts - a.pts || b.w - a.w || (b.pts - b.pa) - (a.pts - a.pa));
+    const rowsOf = gs => { const sg = gs.filter(scoredG); // очки → победы → личные встречи → Бухгольц (как в живой таблице)
+      let rr = playerTable([...new Set(sg.flatMap(g => g.teamA.concat(g.teamB)))], sg);
       if (tt.format === "kotc") { const pos = {}; kotcInfo(tt, gs).order.forEach((o, i) => pos[o.id] = i); rr = rr.slice().sort((a, b) => (pos[a.id] ?? 999) - (pos[b.id] ?? 999)); }
+      if (tt.format === "sfinal") { const pos = {}; sfinalPlaces(sfSeed(tt), sfG(tt, gs)).forEach((id, i) => pos[id] = i); rr = rr.slice().sort((a, b) => (pos[a.id] ?? 999) - (pos[b.id] ?? 999)); }
       return rr; };
     const eloD = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid && x.g.round <= H.upTo).reduce((a, x) => a + x.d, 0);
-    const rows = rowsOf(hG), M = pG ? mvMap(rows.map(r => r.id), rowsOf(pG).map(r => r.id)) : null;
+    const rows = rowsOf(hG), M = pG ? mvMap(rows.map(r => r.id), rowsOf(pG).map(r => r.id)) : null, bhR = tt.format !== "kotc" && rows.some(r => r.showBh);
     const kq = tt.format === "kotc" ? kotcHtml(tt, hG, true) : null;
     const finished = tt.status === "played" || (tt.date && tt.date < today());
     const roundsOpen = !finished || state.view.roundsOpen === tid;
@@ -574,9 +598,9 @@ setLang(detectLang(BOOT.tgLang));
     if (bp && bp.df > 0 && !TM.length) facts.push([t("f_best_pair"), bp.ids.map(pl).join(" + "), (bp.df >= 0 ? "+" : "") + (bp.df / bp.n).toFixed(1) + " " + t("per_game")]);
     const gl = g => { const w = g.scoreA >= g.scoreB ? g.teamA : g.teamB, l = g.scoreA >= g.scoreB ? g.teamB : g.teamA; return `${w.map(pl).join(" + ")} <span class="tiny">${t("vs")}</span> ${l.map(pl).join(" + ")}`; };
     const big = tGames.slice().sort((a, b) => Math.abs(b.scoreA - b.scoreB) - Math.abs(a.scoreA - a.scoreB))[0];
-    if (big && big.scoreA !== big.scoreB) facts.push([t("f_biggest"), gl(big), Math.max(big.scoreA, big.scoreB) + ":" + Math.min(big.scoreA, big.scoreB) + " · " + t("round") + " " + big.round]);
+    if (big && big.scoreA !== big.scoreB) facts.push([t("f_biggest"), gl(big), Math.max(big.scoreA, big.scoreB) + ":" + Math.min(big.scoreA, big.scoreB) + " · " + tR(tt, "round") + " " + big.round]);
     const close = tGames.filter(g => g !== big).sort((a, b) => Math.abs(a.scoreA - a.scoreB) - Math.abs(b.scoreA - b.scoreB))[0];
-    if (close) facts.push([t("f_closest"), gl(close), Math.max(close.scoreA, close.scoreB) + ":" + Math.min(close.scoreA, close.scoreB) + " · " + t("round") + " " + close.round]);
+    if (close) facts.push([t("f_closest"), gl(close), Math.max(close.scoreA, close.scoreB) + ":" + Math.min(close.scoreA, close.scoreB) + " · " + tR(tt, "round") + " " + close.round]);
     const ones = tGames.filter(g => Math.abs(g.scoreA - g.scoreB) === 1).length;
     if (ones >= 2) facts.push([t("f_ones"), t("f_ones_who", { n: ones, all: tGames.length }), t("f_ones_sub", { p: Math.round(ones / tGames.length * 100) })]);
     const sbox = v => `<span class="sbox">${v}</span>`;
@@ -590,18 +614,18 @@ setLang(detectLang(BOOT.tgLang));
       <div class="section-head"><button class="btn ghost sm back" data-act="t-back">‹ ${backLbl()}</button>${canEditT(tt) ? `<span style="display:flex;gap:6px;"><button class="btn sm" data-act="fix-open" data-id="${tid}">${t("fix_scores")}</button><button class="btn sm" data-act="edit-t" data-id="${tid}">${t("edit")}</button></span>` : ""}</div>
       <h2 class="t-title">${esc(tt.name)}</h2>
       <p class="tiny" style="margin:-4px 0 12px;">${dateFmt(tt.date, true)}${tt.s.time ? " · " + timeRange(tt.s) : ""}${tt.s.place ? " · " + esc(tt.s.place) : ""} · ${esc(fmtName(tt))} · ${esc(rangeLabel(tt.s))}</p>
-      ${(() => { state._rtab = ttTab(tid, "t", ["t", "r", "z"]); return tTabs(tid, [["t", t("tt_tab_table")], ["r", t("tt_tab_rounds")], ...(hasRaffle(tt) || canEditT(tt) ? [["z", "🎲 " + t("tt_tab_raffle")]] : [])], state._rtab); })()}
-      ${state._rtab === "r" ? rKeys.map(r => `<h3 style="margin:16px 0 8px;">${t("round").charAt(0).toUpperCase() + t("round").slice(1)} ${r}</h3>${byRound[r].sort((a, b) => (a.court || 0) - (b.court || 0)).map(match).join("")}`).join("")
+      ${(() => { state._rtab = ttTab(tid, "t", ["t", "r", "z"]); return tTabs(tid, [["t", t("tt_tab_table")], ["r", tR(tt, "tt_tab_rounds")], ...(hasRaffle(tt) || canEditT(tt) ? [["z", "🎲 " + t("tt_tab_raffle")]] : [])], state._rtab); })()}
+      ${state._rtab === "r" ? rKeys.map(r => `<h3 style="margin:16px 0 8px;">${tR(tt, "round").charAt(0).toUpperCase() + tR(tt, "round").slice(1)} ${r}</h3>${byRound[r].sort((a, b) => (a.court || 0) - (b.court || 0)).map(match).join("")}`).join("")
         : state._rtab === "z" ? raffleTabHtml(tt) : `
-      ${isTeamF(tt.format) && teamsFor(tt).length ? `<div class="card"><h3>${t("standings")}</h3>${histBar(tt, H, false)}${standingsHtml(tt, hG, pG)}</div>` : ""}
+      ${(isTeamF(tt.format) && teamsFor(tt).length) || tt.format === "sfinal" ? `<div class="card"><h3>${t("standings")}</h3>${histBar(tt, H, false)}${standingsHtml(tt, hG, pG)}</div>` : ""}
       ${kq ? kq.finCard : ""}
-      ${isTeamF(tt.format) ? "" : `<div class="card"><h3>${t("standings")}</h3>${histBar(tt, H, false)}
-        <table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th><th>Elo</th></tr>
+      ${isTeamF(tt.format) || tt.format === "sfinal" ? "" : `<div class="card"><h3>${t("standings")}</h3>${histBar(tt, H, false)}
+        <table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th>${bhR ? `<th title="${esc(t("bh_title"))}">Bh</th>` : ""}<th>Elo</th></tr>
         ${rows.map((r, i) => { const d = eloD(r.id); return `<tr class="${meCls(r.id)}"><td><span class="pos-badge ${medal(i)}">${i + 1}</span>${mvHtml(M, r.id)}</td>
           <td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${r.id}">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}</span></td>
-          <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${r.pts - r.pa >= 0 ? "+" : ""}${r.pts - r.pa}</td>
+          <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${r.pts - r.pa >= 0 ? "+" : ""}${r.pts - r.pa}</td>${bhR ? `<td class="tiny" style="font-size:13px;">${r.showBh ? r.bh : ""}</td>` : ""}
           <td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${d >= 0 ? "+" : ""}${Math.round(d)}</td></tr>`; }).join("")}
-        </table></div>`}
+        </table>${bhR ? `<p class="tiny tb-note">${t("tb_note")}</p>` : ""}</div>`}
       ${prizeWinnersHtml(tt)}
       ${facts.length ? `<div class="card"><h3>${t("t_stats")}</h3><div class="facts">${facts.map(([k, who, sub]) => `<div class="fact"><div class="tiny">${k}</div><div class="fact-who">${who}</div><div class="fact-sub">${sub}</div></div>`).join("")}</div></div>` : ""}
       ${isAdmin() && finished ? announceCardHtml(tt, tGames) : ""}
@@ -610,29 +634,38 @@ setLang(detectLang(BOOT.tgLang));
   }
   // ---------- факты для объявления после турнира (видит только админ, текст можно зачитать) ----------
   function announceFacts(tt, tGames) {
+    const GW = tt.format === "sfinal" || tt.format === "gpo", k = key => GW && t(key + "_g") !== key + "_g" ? key + "_g" : key; // в финале сезона и «Групи + плей-оф» считаем гейми, не очки
     const L = [], gs = tGames.filter(scoredG).slice().sort((a, b) => a.round - b.round || (a.court || 0) - (b.court || 0));
     if (!gs.length) return L;
     const N = pnt, P = tm => tm.map(N).join(" + "), sc = g => Math.max(g.scoreA, g.scoreB) + ":" + Math.min(g.scoreA, g.scoreB);
     const W = g => g.scoreA >= g.scoreB ? g.teamA : g.teamB, Lo = g => g.scoreA >= g.scoreB ? g.teamB : g.teamA;
-    const vs = g => P(W(g)) + " — " + P(Lo(g)), rnd = g => t("round") + " " + g.round;
+    const vs = g => P(W(g)) + " — " + P(Lo(g)), rnd = g => tR(tt, "round") + " " + g.round, isSF = tt.format === "sfinal";
     const total = gs.reduce((a, g) => a + g.scoreA + g.scoreB, 0);
-    L.push(["📊", t("af_total", { g: gs.length, p: total, r: Math.max(...gs.map(g => g.round)) })]);
+    L.push(["📊", isSF ? t("af_total_sf", { g: gs.length, p: total }) : t(k("af_total"), { g: gs.length, p: total, r: Math.max(...gs.map(g => g.round)) })]);
     // победители
     const team = isTeamF(tt.format) && teamsOf(tt).length;
-    if (team) { const tr = tt.format === "playoff" ? playoffPlaces(teamsOf(tt), gs) : teamTable(teamsOf(tt), gs);
-      if (tr[0]) L.push(["🏆", t("af_winner_team", { who: P(tr[0].players), pts: tr[0].pts, w: tr[0].w, l: tr[0].l })]);
-      if (tt.format !== "playoff" && tr[1]) { const gap = tr[0].pts - tr[1].pts; L.push(["📏", gap === 0 ? t("af_gap0") : t("af_gap", { n: gap, who: P(tr[1].players) })]); } }
+    if (team) { const tr = tt.format === "playoff" ? playoffPlaces(teamsOf(tt), gs) : tt.format === "gpo" ? (() => { const tb = teamTable(teamsOf(tt), gs), k = tm => tm.slice().sort().join("|"); return gpoPlaces(gpoCfg(tt), teamsOf(tt), gs).order.map(i => tb.find(r => k(r.players) === k(teamsOf(tt)[i]))).filter(Boolean); })() : teamTable(teamsOf(tt), gs);
+      if (tr[0]) L.push(["🏆", t(k("af_winner_team"), { who: P(tr[0].players), pts: tr[0].pts, w: tr[0].w, l: tr[0].l })]);
+      if ((tt.format === "playoff" || tt.format === "gpo") && tr[2]) L.push(["🥈", t("af_podium", { b: P(tr[1].players), c: P(tr[2].players) })]);
+      if (tt.format !== "playoff" && tt.format !== "gpo" && tr[1]) { const gap = tr[0].pts - tr[1].pts; L.push(["📏", gap === 0 ? t(k("af_gap0")) : t(k("af_gap"), { n: gap, who: P(tr[1].players) })]); } }
     const ids = [...new Set(gs.flatMap(g => g.teamA.concat(g.teamB)))], R = {}; ids.forEach(id => R[id] = { id, pts: 0, pa: 0, w: 0, l: 0, d: 0, g: 0, seq: [] });
     gs.forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, own, opp]) => tm.forEach(id => { const r = R[id]; r.g++; r.pts += own; r.pa += opp; const res = own > opp ? "w" : own < opp ? "l" : "d"; r[res]++; r.seq.push(res); })));
-    const rows = Object.values(R).sort((a, b) => b.pts - a.pts || b.w - a.w || (b.pts - b.pa) - (a.pts - a.pa));
-    if (!team) { const top3 = rows.slice(0, 3);
-      L.push(["🏆", t("af_winner", { who: N(top3[0].id), pts: top3[0].pts, w: top3[0].w, l: top3[0].l })]);
-      if (top3[1]) { const gap = top3[0].pts - top3[1].pts; L.push(["📏", gap === 0 ? t("af_gap0") : t("af_gap", { n: gap, who: N(top3[1].id) })]); }
+    const ordI = {}; (isSF ? sfinalPlaces(sfSeed(tt), sfG(tt, tGames)).filter(id => ids.includes(id)) : playerTable(ids, gs).map(r => r.id)).forEach((id, i) => (ordI[id] = i)); // тот же порядок, что в таблице / итоговые места финала
+    ids.forEach(id => { if (ordI[id] == null) ordI[id] = 999; });
+    const rows = Object.values(R).sort((a, b) => ordI[a.id] - ordI[b.id]);
+    if (isSF) { const sg = sfG(tt, gs).filter(g => g.label === "sf"), four = [...new Set(sg.flatMap(g => g.teamA.concat(g.teamB)))];
+      if (sg.length) { const F = sfinalTable(four, sg, sfSeed(tt), true);
+        L.push(["🏆", t(k("af_winner"), { who: N(F[0].id), pts: F[0].pts, w: F[0].w, l: F[0].l })]);
+        if (F[1]) { const gap = F[0].pts - F[1].pts; L.push(["📏", gap === 0 ? t(k("af_gap0")) : t(k("af_gap"), { n: gap, who: N(F[1].id) })]); }
+        if (F[2]) L.push(["🥈", t("af_podium", { b: N(F[1].id), c: N(F[2].id) })]); } }
+    else if (!team) { const top3 = rows.slice(0, 3);
+      L.push(["🏆", t(k("af_winner"), { who: N(top3[0].id), pts: top3[0].pts, w: top3[0].w, l: top3[0].l })]);
+      if (top3[1]) { const gap = top3[0].pts - top3[1].pts; L.push(["📏", gap === 0 ? t(k("af_gap0")) : t(k("af_gap"), { n: gap, who: N(top3[1].id) })]); }
       if (top3.length === 3) L.push(["🥈", t("af_podium", { b: N(top3[1].id), c: N(top3[2].id) })]); }
     // самый длинный матч (больше всего очков разыграно) — если счёт не «всегда одна сумма»
     const sums = gs.map(g => g.scoreA + g.scoreB);
     if (new Set(sums).size > 1) { const lg = gs.slice().sort((a, b) => (b.scoreA + b.scoreB) - (a.scoreA + a.scoreB))[0];
-      L.push(["⏱", t("af_longest", { m: vs(lg), s: sc(lg), n: lg.scoreA + lg.scoreB, r: rnd(lg) })]); }
+      L.push(["⏱", t(k("af_longest"), { m: vs(lg), s: sc(lg), n: lg.scoreA + lg.scoreB, r: rnd(lg) })]); }
     // разгром и самый упорный
     const dec = gs.filter(g => g.scoreA !== g.scoreB);
     const big = dec.slice().sort((a, b) => Math.abs(b.scoreA - b.scoreB) - Math.abs(a.scoreA - a.scoreB) || (b.scoreA + b.scoreB) - (a.scoreA + a.scoreB))[0];
@@ -649,7 +682,7 @@ setLang(detectLang(BOOT.tgLang));
     const unb = rows.filter(r => r.g >= 3 && !r.l); if (unb.length && unb.length <= 4) L.push(["🛡", t("af_unbeaten", { who: (team ? [...new Set(unb.map(x => P(teamsOf(tt).find(tm => tm.includes(x.id)) || [x.id])))] : unb.map(x => N(x.id))).join(", ") })]);
     if (!team) {
       // лучшая оборона: меньше всего пропущено за игру
-      const df = rows.filter(r => r.g >= 2).sort((a, b) => a.pa / a.g - b.pa / b.g)[0]; if (df) L.push(["🧱", t("af_defense", { who: N(df.id), n: (df.pa / df.g).toFixed(1) })]);
+      const df = rows.filter(r => r.g >= 2).sort((a, b) => a.pa / a.g - b.pa / b.g)[0]; if (df) L.push(["🧱", t(k("af_defense"), { who: N(df.id), n: (df.pa / df.g).toFixed(1) })]);
       // лучший дуэт (партнёры меняются)
       const pr = {}; gs.forEach(g => [[g.teamA, g.scoreA - g.scoreB], [g.teamB, g.scoreB - g.scoreA]].forEach(([tm, d]) => { const k = tm.slice().sort().join("|"); const q = pr[k] = pr[k] || { tm, n: 0, d: 0, w: 0 }; q.n++; q.d += d; if (d > 0) q.w++; }));
       const bp = Object.values(pr).filter(q => q.n >= 2).sort((a, b) => b.d - a.d)[0]; if (bp && bp.d > 0) L.push(["💞", t("af_duo", { who: P(bp.tm), d: bp.d, n: bp.n })]);
@@ -658,7 +691,7 @@ setLang(detectLang(BOOT.tgLang));
     }
     // самый результативный раунд
     const byR = {}; gs.forEach(g => byR[g.round] = (byR[g.round] || 0) + g.scoreA + g.scoreB);
-    const rk = Object.keys(byR); if (rk.length > 1 && new Set(Object.values(byR)).size > 1) { const r = rk.sort((a, b) => byR[b] - byR[a])[0]; L.push(["🎯", t("af_round", { r, n: byR[r] })]); }
+    const rk = Object.keys(byR); if (!isSF && rk.length > 1 && new Set(Object.values(byR)).size > 1) { const r = rk.sort((a, b) => byR[b] - byR[a])[0]; L.push(["🎯", t(k("af_round"), { r, n: byR[r] })]); }
     // рост Эло
     const E = computeElo(), eg = ids.map(id => ({ id, d: (E.seq[id] || []).filter(x => x.g.tournamentId === tt.id).reduce((a, x) => a + x.d, 0) })).sort((a, b) => b.d - a.d)[0];
     if (eg && eg.d >= 1) L.push(["📈", t("af_elo", { who: N(eg.id), n: Math.round(eg.d) })]);
@@ -731,6 +764,13 @@ setLang(detectLang(BOOT.tgLang));
   const fmtStd = key => { const k = "fmt_long_" + key, v = t(k); return v && v !== k ? v : t("fmt_" + (key === "roundrobin" ? "team_americano" : key)); };
   const fmtLeague = key => { const n = ((state.league || {}).fmt_notes || {})[key]; return typeof n === "string" ? n.trim() : ""; };
   const fmtLong = (tt) => { const own = (tt.s.format_note || "").trim(); return own || fmtLeague(fmtKey(tt)) || fmtStd(fmtKey(tt)); };
+  // правила всех доступных форматов: чипы сверху, текст — снизу (для выбора формата при создании и запуске турнира)
+  function fmtRulesSheet(cur) {
+    const list = fmtAllowed(FMT_ALL, cur), body = k => (fmtLeague(k) || fmtStd(k)).split(/\n{2,}/).map(x => `<p>${esc(x).replace(/\n/g, "<br>")}</p>`).join("");
+    const d = sheet("📖 " + t("fmt_rules"), `<div class="wrap-tags fr-tags">${list.map(k => `<span class="chip sm ${k === cur ? "active" : ""}" data-x="${k}">${t(k)}</span>`).join("")}</div><div class="fr-body">${body(list.includes(cur) ? cur : list[0])}</div>`);
+    const b = d.querySelector(".sheet-b");
+    b.addEventListener("click", e => { const x = e.target.closest("[data-x]"); if (!x) return; b.querySelectorAll("[data-x]").forEach(c => c.classList.toggle("active", c === x)); b.querySelector(".fr-body").innerHTML = body(x.dataset.x); });
+  }
   // окно «?» формата; админ может поменять описание — для этого турнира или как стандартное для формата во всей лиге
   function fmtSheet(tt) {
     const key = fmtKey(tt), body = txt => txt.split(/\n{2,}/).map(x => `<p>${esc(x).replace(/\n/g, "<br>")}</p>`).join("");
@@ -845,7 +885,7 @@ setLang(detectLang(BOOT.tgLang));
     try { await db.saveTournament(tRow(tt, { s: { ...tt.s, labels } })); tt.s = { ...tt.s, labels }; LBL = labels; toast(t("saved")); if (!isBusy(document.activeElement)) render(); } catch (e) { err(e); }
   }
   // ---------- проведение турнира: старт, раунды, счёт, таблица наживо ----------
-  const TEAM_F = ["team_americano", "roundrobin", "playoff"], STEP_F = ["mexicano", "swiss", "kotc"];
+  const TEAM_F = ["team_americano", "roundrobin", "playoff", "gpo"], STEP_F = ["mexicano", "swiss", "kotc"];
   const isTeamF = f => TEAM_F.includes(f);
   const scoredG = g => g.scoreA != null && g.scoreB != null;
   const tGamesOf = tid => state.games.filter(g => g.tournamentId === tid);
@@ -853,6 +893,22 @@ setLang(detectLang(BOOT.tgLang));
   const tRow = (tt, patch) => ({ id: tt.id, seq: tt.seq, name: tt.name, date: tt.date, status: tt.status, format: tt.format, courts: tt.courts, participantIds: tt.participantIds, teams: tt.teams, scoring: tt.scoring, rounds: tt.rounds, s: tt.s, ...patch });
   const runPlayers = tid => regsOf(tid).filter(r => r.status === "main" && r.approval !== "pending").map(r => r.playerId);
   const teamsOf = tt => (tt.teams || []).map(x => x.players || x).filter(x => Array.isArray(x) && x.length === 2);
+  // «Групи + плей-оф за всі місця»: конфіг (групи як індекси пар у порядку посіву) і стан за матчами
+  const gpoCfg = tt => (tt.s && tt.s.gpo) || { groups: [], up: 2, size: 3 };
+  const gpoOf = (tt, gs) => gpoState(gpoCfg(tt), teamsOf(tt), gs || tGamesOf(tt.id));
+  function gpoRange(st, tier, start) { // назва сітки за її першим місцем: верхня / нижня / місця 5–8 / за 7 місце
+    const tr = st.tiers.find(x => x.tier === tier) || { start: 1, n: 0 }, end = tr.start + tr.n - 1;
+    const sz = Math.max(1, ...st.nodes.filter(n => n.tier === tier && n.start === start).map(n => n.size));
+    if (start === tr.start) return st.tiers.length > 1 ? t(tier === 1 ? "gpo_upper" : "gpo_lower") : t("gpo_bracket");
+    const to = Math.min(start + sz - 1, end); return to > start + 1 ? t("gpo_places", { a: start, b: to }) : t("gpo_place", { n: start });
+  }
+  function gpoLabel(tt, label, st) {
+    if (/^g[A-P]$/.test(label || "")) return t("gpo_group", { g: label.slice(1) });
+    const p = gpoParseLabel(label); if (!p) return t("po_" + label);
+    if (p.size === 2) return p.start === 1 ? t("po_final") : t("gpo_place", { n: p.start });
+    return "1/" + p.size / 2 + " · " + gpoRange(st || gpoOf(tt), p.tier, p.start);
+  }
+  const poLbl = (tt, label, st) => tt.format === "gpo" ? gpoLabel(tt, label, st) : t("po_" + label);
   const pairName = tm => `${pl(tm[0])} + ${pl(tm[1])}`;
   const gameId = (tid, r, c) => `${tid}-r${r}-c${c}`;
   // id матча должен заканчиваться на «-c<позиция корта>» — по нему KotC и сортировки понимают порядок кортов (posOf)
@@ -875,12 +931,75 @@ setLang(detectLang(BOOT.tgLang));
   const fmtKey = tt => tt.format === "kotc" && kotcCfg(tt).final ? "kotc_am" : (tt.format || "americano");
   const fmtName = tt => t(fmtKey(tt));
   const isKf = f => f === "kotc" || f === "kotc_am";
+  // ---------- Финал сезона ----------
+  const SF_L = ["sa", "sb", "s58", "sf"], isSfG = g => SF_L.includes(g.label);
+  // замена в финале: новый игрок занимает слот ушедшего (тот же номер посева и уже набранные гейми)
+  const sfMapF = tt => { const m = {}; subsOf(tt).forEach(x => { m[x.o] = x.n; }); return id => { let k = 0; while (m[id] && k++ < 9) id = m[id]; return id; }; };
+  const sfSeed = tt => { const f = sfMapF(tt); return ((tt.s && tt.s.sfinal && tt.s.sfinal.seed) || tt.participantIds || []).slice(0, 8).map(f); };
+  const sfG = (tt, gs) => { if (!subsOf(tt).length) return gs; const f = sfMapF(tt); return gs.map(g => ({ ...g, teamA: g.teamA.map(f), teamB: g.teamB.map(f) })); };
+  const SF_W = { "": "", "ів": "ів", "ов": "ей", "и": "і", "ы": "и", "у": "у", "а": "а", "і": "і", "е": "е", "ом": "ем" };
+  const sfWord = x => String(x).replace(/([Рр])аунд(ів|ов|ом|и|ы|у|а|і|е)?/g, (_, r, e) => (r === "Р" ? "М" : "м") + "атч" + (SF_W[e || ""] ?? "")).replace(/\b([Rr])ound(s?)\b/g, (_, r, pl) => (r === "R" ? "M" : "m") + "atch" + (pl ? "es" : ""));
+  const tR = (tt, k, v) => { const x = t(k, v); return tt && tt.format === "sfinal" ? sfWord(x) : x; };
+  // посев по таблице сезона: последний начавшийся к дате турнира сезон, лиги D и C; кого нет в таблице — после, по рейтингу
+  function sfSeedOf(tt, ids) {
+    const S = SEASONS.filter(x => x.start <= (tt.date || today())).pop() || SEASONS[0], pos = {};
+    LEAGUES.forEach((lg, li) => seasonTable(S, lg).rows.forEach((r, k) => { if (r.pos != null && pos[r.id] == null) pos[r.id] = li * 1000 + k; }));
+    const E = computeElo(), el = id => E.ratings[id] ?? 0;
+    return ids.slice().sort((a, b) => (pos[a] ?? 1e6) - (pos[b] ?? 1e6) || el(b) - el(a));
+  }
+  const sfInfo = (tt, games0) => { const seed = sfSeed(tt), games = sfG(tt, games0), gg = games.filter(g => g.label === "sa" || g.label === "sb");
+    return { seed, T: sfinalGroupTables(seed, gg), sf: games.filter(g => g.label === "sf"), m58: games.find(g => g.label === "s58"), m58s: games.filter(g => g.label === "s58"), places: sfinalPlaces(seed, games), groupsDone: gg.length === 6 && gg.every(scoredG) }; };
+  // группы сыграны → матч за 5–8 и финал четырёх; поправили счёт в группе, а вторая стадия ещё не начата — пересобираем составы
+  // изменит ли счёт a:b матча группы составы второй стадии, где уже есть счета
+  function sfConflict(tt, g, a, b) {
+    if (g.label !== "sa" && g.label !== "sb") return false;
+    const gs = tGamesOf(tt.id).map(x => x.id === g.id ? { ...x, scoreA: a, scoreB: b } : x), I = sfInfo(tt, gs); if (!I.groupsDone) return false;
+    const ex = gs.filter(x => x.label === "s58" || x.label === "sf").sort((p, q) => p.round - q.round); if (!ex.some(scoredG)) return false;
+    const f = sfMapF(tt), nx = sfinalStage2(I.seed, sfG(tt, gs));
+    return nx.some((m, i) => ex[i] && (ex[i].teamA.map(f).join() !== m.teamA.join() || ex[i].teamB.map(f).join() !== m.teamB.join()));
+  }
+  async function sfinalAdvance(tt) {
+    const pre = state._sfRestage === tt.id; state._sfRestage = null; // админ уже подтвердил пересборку до сохранения счёта
+    const gs = tGamesOf(tt.id), I = sfInfo(tt, gs); if (!I.groupsDone) return;
+    const nx = sfinalStage2(I.seed, sfG(tt, gs)), ex = gs.filter(g => g.label === "s58" || g.label === "sf").sort((a, b) => a.round - b.round), upd = [], f = sfMapF(tt);
+    const diff = nx.some((m, i) => ex[i] && (ex[i].teamA.map(f).join() !== m.teamA.join() || ex[i].teamB.map(f).join() !== m.teamB.join()));
+    const put = (clr) => nx.forEach((m, i) => { const g = ex[i]; if (g && g.label === m.label && (clr || g.teamA.map(f).join() !== m.teamA.join() || g.teamB.map(f).join() !== m.teamB.join())) { g.teamA = m.teamA; g.teamB = m.teamB; if (clr) { g.scoreA = null; g.scoreB = null; } upd.push(g); } });
+    let msg = "sf_stage2_ready";
+    if (!ex.length) nx.forEach((m, i) => { const g = { id: freshGameId(tt.id, 7 + i, 1), tournamentId: tt.id, round: 7 + i, ...courtOf(tt.s.court_nums, 1), teamA: m.teamA, teamB: m.teamB, scoreA: null, scoreB: null, label: m.label }; upd.push(g); state.games.push(g); });
+    else if (!diff) { if (ex.length >= nx.length) return; // старый турнир без новых матчей за 5–8 — досоздаём недостающие в конец
+      const r0 = Math.max(...gs.map(g => g.round)); nx.slice(ex.length).forEach((m, i) => { const g = { id: freshGameId(tt.id, r0 + 1 + i, 1), tournamentId: tt.id, round: r0 + 1 + i, ...courtOf(tt.s.court_nums, 1), teamA: m.teamA, teamB: m.teamB, scoreA: null, scoreB: null, label: m.label }; upd.push(g); state.games.push(g); }); }
+    else if (ex.every(g => !scoredG(g))) { put(false); msg = "sf_restaged"; }
+    // во второй стадии уже есть счета, а выход из групп изменился — спрашиваем
+    else if (pre || await ask(t("sf_restage_q"))) { put(true); msg = "sf_restaged_clr"; }
+    else { toast(t("sf_restage_kept"), 5000); return; }
+    if (upd.length) { await db.saveGames(upd); toast(t(msg)); }
+  }
+  function sfTablesHtml(tt, games) {
+    const I = sfInfo(tt, games), sg = games.filter(scoredG), seedNo = id => I.seed.indexOf(id) + 1;
+    const nm = id => `<span class="lb-p" data-act="open-profile" data-id="${id}">${avatarHtml(id, 24)}<span class="plink">${esc(pname(id))}</span>${lblHtml(id)}</span>`;
+    const tb = (rows, opt) => `<table class="tbl sf-tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th title="${esc(t("sf_games_t"))}">${t("sf_games")}</th>${opt.diff ? `<th>${t("diff")}</th>` : ""}<th>W-L</th><th title="${esc(t("sf_seed_t"))}">#</th></tr>
+      ${rows.map((r, i) => `<tr class="${meCls(r.id)} ${opt.cut && i === opt.cut - 1 ? "sf-cut" : ""}"><td><span class="pos-badge ${opt.medal ? medalCls(i + 1) : opt.cut && i < opt.cut ? "gold" : ""}">${(opt.from || 1) + i}</span></td><td class="lb-name">${nm(r.id)}${r.tb ? `<span class="sf-tb">${t("sf_tb_" + r.tb)}</span>` : ""}</td>
+        <td class="lb-elo">${r.pts}</td>${opt.diff ? `<td>${r.pts - r.pa >= 0 ? "+" : ""}${r.pts - r.pa}</td>` : ""}<td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td class="tiny">${seedNo(r.id)}</td></tr>`).join("")}</table>`;
+    let h = "";
+    if (I.sf.length) { const four = [...new Set(I.sf.flatMap(g => g.teamA.concat(g.teamB)))];
+      h += `<h4 class="sf-h">👑 ${t("sf_final4")}</h4><p class="tiny sf-note">${t("sf_final4_note")}</p>${tb(sfinalTable(four, I.sf, I.seed, true), { diff: true, medal: true })}`;
+      const low = I.places.slice(4);
+      if (I.m58s.length >= 2) h += `<h4 class="sf-h">${t("sf_58")}</h4><p class="tiny sf-note">${t("sf_58_note_rr")}</p>${tb(sfinalTable(low, I.m58s, I.seed, true), { diff: true, from: 5 })}`;
+      else { const st = (() => { const gg = sfG(tt, games).filter(g => ["sa", "sb", "s58"].includes(g.label)), S = {}; low.forEach(id => S[id] = { id, pts: 0, pa: 0, w: 0, d: 0, l: 0 }); gg.filter(scoredG).forEach(g => [[g.teamA, g.scoreA, g.scoreB], [g.teamB, g.scoreB, g.scoreA]].forEach(([tm, a, b]) => tm.forEach(id => { const x = S[id]; if (!x) return; x.pts += a; x.pa += b; if (a > b) x.w++; else if (a < b) x.l++; else x.d++; }))); const rr = low.map(id => S[id]), W = {}; I.m58s.filter(g => scoredG(g) && g.scoreA !== g.scoreB).forEach(g => (g.scoreA > g.scoreB ? g.teamA : g.teamB).map(sfMapF(tt)).forEach(id => (W[id] = (W[id] || 0) + 1)));
+        rr.forEach((r, i) => { const nb = [rr[i - 1], rr[i + 1]].filter(x => x && x.pts === r.pts); if (nb.length) r.tb = nb.some(x => (W[x.id] || 0) !== (W[r.id] || 0)) ? "m58" : "seed"; }); return rr; })();
+      h += `<h4 class="sf-h">${t("sf_58")}</h4><p class="tiny sf-note">${t("sf_58_note")}</p>${tb(st, { from: 5 })}`; } }
+    h += `<h4 class="sf-h">${t("sf_group", { g: "A" })}</h4>${tb(I.T.A, { cut: 2 })}<h4 class="sf-h">${t("sf_group", { g: "B" })}</h4>${tb(I.T.B, { cut: 2 })}`;
+    return h + `<p class="tiny tb-note">${t("sf_tb_note")}</p>`;
+  }
   const posOf = g => { const m = /-c(\d+)$/.exec(g.id || ""); return m ? +m[1] : (g.court || 1); };
+  // форматы, где корт ничего не значит по правилам — матчи раскидываем по кортам (Король корта и плей-офф не трогаем)
+  const MIX_F = ["americano", "team_americano", "roundrobin"];
+  const mixHist = gs => gs.filter(g => g.label !== "kf").map(g => ({ ids: g.teamA.concat(g.teamB), slot: posOf(g) - 1, round: g.round }));
   // final: true — King of the Court + финал американо на 4 (старые турниры KotC — с финалом), false — чистый King of the Court
   const kotcCfg = tt => ({ final: true, final_target: 32, carry: 1, ...((tt.s && tt.s.kotc) || {}) });
   // своё число очков для отдельного раунда (s.rt = { "5": 15 }), иначе общее для турнира / финала
-  const rTarget = (tt, g) => { const o = tt.s && tt.s.rt && tt.s.rt[g.round]; return o ? +o : g.label === "kf" ? kotcCfg(tt).final_target : ((tt.scoring && tt.scoring.target) || null); };
-  const sumMode = (tt, g) => g.label === "kf" || !!(tt.scoring && tt.scoring.mode === "total");
+  const rTarget = (tt, g) => { const o = tt.s && tt.s.rt && tt.s.rt[g.round]; return o ? +o : g.label === "sa" || g.label === "sb" ? 4 : g.label === "s58" || g.label === "sf" ? 6 : g.label === "kf" ? kotcCfg(tt).final_target : ((tt.scoring && tt.scoring.target) || null); };
+  const sumMode = (tt, g) => g.label === "kf" || g.label === "sa" || g.label === "sb" || (!isSfG(g) && !!(tt.scoring && tt.scoring.mode === "total"));
   // замены по ходу турнира: s.subs = [{ o, n, why: "inj" | "dq" | "oth", from, prize }]
   const subsOf = tt => (tt && tt.s && Array.isArray(tt.s.subs)) ? tt.s.subs : [];
   const subExcl = tt => new Set(subsOf(tt).filter(x => x.why === "dq" || x.prize === false).map(x => x.o)); // без места и приза
@@ -933,9 +1052,11 @@ setLang(detectLang(BOOT.tgLang));
   function runDefaultRounds(r, n) {
     if (r.format === "americano") return defaultAmericanoRounds(n, r.courts);
     if (r.format === "mexicano") return 6;
+    if (r.format === "sfinal") return 10;
     if (isKf(r.format)) return r.kRounds || 10;
     if (r.format === "swiss") return 5;
     if (r.format === "playoff") return Math.round(Math.log2(Math.max(2, r.teams.list.length)));
+    if (r.format === "gpo") return 0;
     return (roundRobinSchedule(r.teams.list, r.courts) || []).length;
   }
   function initRun(tt) {
@@ -943,7 +1064,8 @@ setLang(detectLang(BOOT.tgLang));
     const cn = parseCourts((tt.s.court_nums || []).join(","));
     const kc = kotcCfg(tt), isKt = tt.format === "kotc";
     const r = { tid: tt.id, format: fmtKey(tt), courts: cn.length || tt.courts || 2, courtNums: cn, mode: sc.mode || "total", target: sc.target ?? ((isKt && kc.target) || 21), touched: false, kfTarget: kc.final_target, kfCarry: Math.round(kc.carry * 100), kRounds: isKt ? kc.rounds : null };
-    r.teams = buildTeams(tt, ids, false); r.rounds = runDefaultRounds(r, ids.length); return r;
+    const gc = (tt.s && tt.s.gpo) || {}; r.gSize = gc.size || 3; r.gUp = gc.up || 2; if (r.format === "gpo" && !sc.mode) { r.mode = "race"; r.target = 6; }
+    r.teams = buildTeams(tt, ids, false); r.rounds = runDefaultRounds(r, ids.length); r.seed = sfSeedOf(tt, ids); return r;
   }
   function readRun() {
     const r = state._run, g = id => document.getElementById(id); if (!r) return r;
@@ -959,14 +1081,18 @@ setLang(detectLang(BOOT.tgLang));
     if (isTeamF(r.format)) {
       if (r.teams.list.length < 2) return t("run_need_pairs");
       if (r.format === "playoff" && !isBracket(r.teams.list.length)) return t("run_need_bracket", { n: r.teams.list.length });
-    } else if (ids.length < 4) return t("run_need_n", { n: 4 });
+      if (r.format === "gpo" && r.teams.list.length < 3) return t("gpo_need3");
+    } else if (r.format === "sfinal" && ids.length !== 8) return t("sf_need8", { n: ids.length });
+    else if (ids.length < 4) return t("run_need_n", { n: 4 });
     if (isKf(r.format) && ids.length !== Math.min(Math.floor(ids.length / 4), r.courts) * 4) return t("kotc_need", { n: Math.min(Math.floor(ids.length / 4), r.courts) * 4, c: Math.min(Math.floor(ids.length / 4), r.courts) });
     return null;
   }
   function runSummary(r, ids) {
     if (r.format === "playoff") { const n = r.teams.list.length; return isBracket(n) ? t("run_sum_playoff", { n, m: n }) : ""; }
+    if (r.format === "gpo") { const pv = gpoPreview(r.teams.list.length, r.gSize, r.gUp); return t("gpo_sum", { g: pv.groups.length, gm: pv.gm, pm: pv.pm, a: pv.min, b: pv.max }); }
     if (r.format === "kotc_am") return t("run_sum_kotc", { n: r.rounds, c: Math.floor(ids.length / 4), f: r.kfTarget ?? 32 });
     if (r.format === "kotc") return t("run_sum_kotc0", { n: r.rounds, c: Math.floor(ids.length / 4) });
+    if (r.format === "sfinal") return t("sf_sum");
     if (isTeamF(r.format)) { const full = (roundRobinSchedule(r.teams.list, r.courts) || []).length, sch = roundRobinSchedule(r.teams.list, r.courts, r.rounds) || [];
       return t("run_sum_rr2", { n: sch.length, full, k: full ? Math.round(sch.length / full * 10) / 10 : 0, m: sch.reduce((a, rd) => a + rd.length, 0) }); }
     const per = Math.min(Math.floor(ids.length / 4), r.courts), rest = ids.length - per * 4;
@@ -980,7 +1106,7 @@ setLang(detectLang(BOOT.tgLang));
   }
   function runSetupHtml(tt) {
     const r = state._run, ids = runPlayers(tt.id), f = r.format, team = isTeamF(f), er = runCheck(r, ids), pend = pendingOf(tt.id).length;
-    const fmts = ["americano", "mexicano", "swiss", "kotc_am", "kotc", "team_americano", ...(f === "roundrobin" ? ["roundrobin"] : []), "playoff"];
+    const fmts = fmtAllowed(["americano", "mexicano", "swiss", "kotc_am", "kotc", "team_americano", ...(f === "roundrobin" ? ["roundrobin"] : []), "playoff", "gpo", "sfinal"], f);
     const lv = id => letter(lvNow(id));
     const fullRR = null; // раундов можно сколько угодно: больше круга — следующий круг
     const inp = (id, label, val, extra) => `<label class="field"><span class="lbl">${label}</span><input type="number" inputmode="numeric" id="${id}" value="${val ?? ""}" ${extra || ""}></label>`;
@@ -989,7 +1115,7 @@ setLang(detectLang(BOOT.tgLang));
       <h2 class="t-title">${esc(tt.name)}</h2>
       <div class="card">
         <div class="field"><span class="lbl">${t("t_format")}</span><div class="wrap-tags">${fmts.map(x => `<span class="chip ${f === x ? "active" : ""}" data-act="run-format" data-val="${x}">${t(x)}</span>`).join("")}</div>
-          <p class="tiny" style="margin:8px 0 0;">${t("fmt_" + (f === "roundrobin" ? "team_americano" : f))}</p></div>
+          <p class="tiny" style="margin:8px 0 0;">${t("fmt_" + (f === "roundrobin" ? "team_americano" : f))}</p>${fmtRulesBtn(f)}</div>
       </div>
       <div class="card"><h3>${t("run_participants")} <span class="tiny">· ${ids.length}</span></h3>
         ${pend ? `<p class="tiny" style="margin:6px 0 0;"><span class="pend-tag">${t("run_pending_excluded", { n: pend })}</span></p>` : ""}
@@ -997,12 +1123,15 @@ setLang(detectLang(BOOT.tgLang));
             ${r.teams.left.length ? `<p class="tiny warn-t">${t("run_left_out", { names: r.teams.left.map(pname).map(esc).join(", ") })}</p>` : ""}
             <p class="tiny" style="margin:8px 0;">${r.teams.fromReg === r.teams.list.length ? t("run_teams_all_reg") : r.teams.fromReg ? t("run_teams_from_reg", { n: r.teams.fromReg }) : t("run_teams_auto")}</p>
             ${r.teams.list.length - r.teams.fromReg > 1 ? `<button class="btn sm" data-act="run-shuffle">↻ ${t("run_shuffle")}</button>` : ""}`
-          : `<div class="chips-wrap" style="margin-top:8px;">${ids.map(id => `<span class="chip sm run-p">${pnl(id)} <b>${lv(id)}</b></span>`).join("")}</div>`}
+          : f === "sfinal" ? sfSeedHtml(r) : `<div class="chips-wrap" style="margin-top:8px;">${ids.map(id => `<span class="chip sm run-p">${pnl(id)} <b>${lv(id)}</b></span>`).join("")}</div>`}
       </div>
-      <div class="card">
+      ${f === "sfinal" ? `<div class="card"><label class="field"><span class="lbl">${t("t_court_nums")}</span><input type="text" autocomplete="off" id="runCourtNums" value="${esc(r.courtNums.slice(0, 1).join(", "))}" maxlength="40" placeholder="${t("t_court_nums_ph")}"></label>
+        <p class="tiny" style="margin:-6px 0 12px;">${t("sf_court_hint")}</p><p class="run-sum">${er ? `<span class="warn-t">${er}</span>` : runSummary(r, ids)}</p>
+        <button class="btn primary block" data-act="run-start" ${er ? "disabled" : ""}>${t("run_start")}</button></div>` : `<div class="card">
         <label class="field"><span class="lbl">${t("t_court_nums")}</span><input type="text" autocomplete="off" id="runCourtNums" value="${esc(r.courtNums.join(", "))}" maxlength="200" placeholder="${t("t_court_nums_ph")}"></label>
         <p class="tiny" style="margin:-6px 0 12px;">${r.courtNums.length ? t("run_courts_used", { list: r.courtNums.slice(0, r.courts).join(", ") }) : t("t_court_nums_hint")}${isKf(f) ? " " + t("kotc_courts_hint") : ""}</p>
-        <div class="grid2">${inp("runCourts", t("t_courts"), r.courts, 'min="1" max="12"')}${f === "playoff" ? `<div></div>` : inp("runRounds", t("run_rounds"), r.rounds, `min="1" max="${fullRR || 40}"`)}</div>
+        ${f === "gpo" ? gpoSetupHtml(r) : ""}
+        <div class="grid2">${inp("runCourts", t("t_courts"), r.courts, 'min="1" max="12"')}${f === "playoff" || f === "gpo" ? `<div></div>` : inp("runRounds", t("run_rounds"), r.rounds, `min="1" max="${fullRR || 40}"`)}</div>
         <div class="field"><span class="lbl">${t("run_scoring")}</span><div class="wrap-tags">
           <span class="chip ${r.mode === "total" ? "active" : ""}" data-act="run-mode" data-val="total">${t("run_total")}</span>
           <span class="chip ${r.mode === "race" ? "active" : ""}" data-act="run-mode" data-val="race">${t("run_race")}</span></div></div>
@@ -1012,7 +1141,32 @@ setLang(detectLang(BOOT.tgLang));
         <p class="run-sum">${er ? `<span class="warn-t">${er}</span>` : runSummary(r, ids)}</p>
         <button class="btn primary block" data-act="run-start" ${er ? "disabled" : ""}>${t("run_start")}</button>
         ${STEP_F.includes(f) ? `<p class="tiny" style="margin:8px 0 0;text-align:center;">${t(isKf(f) ? "kotc_step_note" : "run_step_note")}</p>` : ""}
-      </div>`;
+      </div>`}`;
+  }
+  // групи + плей-оф: розмір групи, хто йде у верхню сітку, як ляжуть групи (змійкою за силою пар)
+  const gpoSorted = list => { const S = strengthFn(); return list.slice().sort((a, b) => S(b[0]) + S(b[1]) - S(a[0]) - S(a[1])); };
+  function gpoSetupHtml(r) {
+    const list = gpoSorted(r.teams.list), n = list.length, groups = n >= 3 ? gpoMakeGroups(n, r.gSize) : [], maxG = Math.max(0, ...groups.map(g => g.length));
+    const ups = Array.from({ length: Math.max(1, maxG - 1) }, (_, i) => i + 1);
+    return `<div class="field"><span class="lbl">${t("gpo_size")}</span><div class="wrap-tags">${[3, 4, 5].map(k => `<span class="chip ${r.gSize === k ? "active" : ""}" data-act="run-gsize" data-val="${k}">${k}</span>`).join("")}</div></div>
+      <div class="field"><span class="lbl">${t("gpo_up")}</span><div class="wrap-tags">${ups.map(k => `<span class="chip ${r.gUp === k ? "active" : ""}" data-act="run-gup" data-val="${k}">${t("gpo_up_n", { n: k })}</span>`).join("")}<span class="chip ${r.gUp >= maxG ? "active" : ""}" data-act="run-gup" data-val="99">${t("gpo_up_all")}</span></div>
+        <p class="tiny" style="margin:8px 0 0;">${r.gUp >= maxG ? t("gpo_up_all_note") : t("gpo_up_note", { n: r.gUp })}</p></div>
+      ${groups.length ? `<div class="field"><span class="lbl">${t("gpo_groups_preview")}</span><div class="gpo-prev">${groups.map((g, gi) => `<div class="gpo-pg"><b>${"ABCDEFGHIJKLMNOP"[gi]}</b> ${g.map(i => `${pnl(list[i][0])} + ${pnl(list[i][1])}`).join(" · ")}</div>`).join("")}</div></div>` : ""}`;
+  }
+  // раунди з матчів: на кожен раунд не більше кортів, одна пара — один матч у раунді
+  function gpoChunk(list, courts) {
+    const q = list.slice(), out = [];
+    while (q.length) { const rd = [], busy = new Set();
+      for (let i = 0; i < q.length && rd.length < courts;) { const ks = q[i].teamA.concat(q[i].teamB); if (ks.some(x => busy.has(x))) { i++; continue; } ks.forEach(x => busy.add(x)); rd.push(q.splice(i, 1)[0]); }
+      out.push(rd); }
+    return out;
+  }
+  // посев финала: места 1–8 (по таблице сезона), группы; стрелками можно поправить порядок
+  function sfSeedHtml(r) {
+    const seed = r.seed || [], grp = i => [0, 3, 4, 7].includes(i) ? "A" : "B";
+    return `<p class="tiny" style="margin:6px 0 8px;">${t("sf_seed_hint")}</p><div class="sf-seed">${seed.map((id, i) => `<div class="sf-seed-row"><span class="run-n">${i + 1}</span><span class="sf-g sf-g${grp(i)}">${grp(i)}</span><span class="run-tn">${pnl(id)}</span>
+      <span class="sf-mv"><button class="btn sm ghost" data-act="sf-seed-mv" data-val="${i}:-1" ${i ? "" : "disabled"} aria-label="↑">↑</button><button class="btn sm ghost" data-act="sf-seed-mv" data-val="${i}:1" ${i < seed.length - 1 ? "" : "disabled"} aria-label="↓">↓</button></span></div>`).join("")}</div>
+      <p class="tiny" style="margin:8px 0 0;">${t("sf_groups_line", { a: [0, 3, 4, 7].map(i => seed[i] ? pname(seed[i]) : "—").map(esc).join(", "), b: [1, 2, 5, 6].map(i => seed[i] ? pname(seed[i]) : "—").map(esc).join(", ") })}</p>`;
   }
   async function startRun() {
     const r = readRun(), tt = byId(state.tournaments, r.tid), ids = runPlayers(tt.id), e0 = runCheck(r, ids); if (e0) { toast(e0); return; }
@@ -1022,15 +1176,20 @@ setLang(detectLang(BOOT.tgLang));
     else if (r.format === "mexicano") rounds = [mexicanoRound(ids, [], r.courts, S).map(M)];
     else if (isKf(r.format)) rounds = [(kotcRound(ids, [], r.courts) || []).map(M)];
     else if (r.format === "swiss") rounds = [swissRound(ids, [], r.courts, S, 2).map(M)];
+    else if (r.format === "sfinal") rounds = sfinalGroupGames(r.seed).map(m => [m]);
+    else if (r.format === "gpo") { r.teams = { ...r.teams, list: gpoSorted(r.teams.list) }; r.gGroups = gpoMakeGroups(r.teams.list.length, r.gSize);
+      rounds = gpoChunk(gpoGroupRounds(r.gGroups).flat().map(m => ({ teamA: r.teams.list[m.a], teamB: r.teams.list[m.b], label: m.label })), Math.max(1, r.courts)); }
     else if (r.format === "playoff") rounds = [playoffFirst(r.teams.list.slice().sort((a, b) => S(b[0]) + S(b[1]) - S(a[0]) - S(a[1])))];
     else rounds = (roundRobinSchedule(r.teams.list, r.courts, r.rounds) || []).map(rd => rd.map(M));
     if (!rounds.length || !rounds[0] || !rounds[0].length) { toast(t("run_need_n", { n: 4 })); return; }
+    if (MIX_F.includes(r.format)) rounds = courtMix(rounds);
     const games = []; rounds.forEach((rd, i) => rd.forEach((m, c) => games.push({ id: gameId(tt.id, i + 1, c + 1), tournamentId: tt.id, round: i + 1, ...courtOf(r.courtNums, c + 1), teamA: m.teamA, teamB: m.teamB, scoreA: null, scoreB: null, label: m.label })));
     const team = isTeamF(r.format), kAm = r.format === "kotc_am", fmt = isKf(r.format) ? "kotc" : r.format;
     try {
       await db.deleteGames(tGamesOf(tt.id).map(g => g.id));
       await db.saveTournament(tRow(tt, { format: fmt, courts: r.courts, status: "live", participantIds: team ? r.teams.list.flat() : ids, teams: team ? r.teams.list.map((p, i) => ({ id: "tm" + (i + 1), players: p })) : [],
-        scoring: { mode: r.mode, target: r.target }, rounds: r.format === "playoff" ? null : (STEP_F.includes(fmt) ? r.rounds : rounds.length), s: { ...tt.s, reg_open: false, reg_was: !!tt.s.reg_open, court_nums: r.courtNums, ...(isKf(r.format) ? { kotc: { ...((tt.s || {}).kotc || {}), final: kAm, rounds: r.rounds, target: r.target, final_target: r.kfTarget ?? 32, carry: (r.kfCarry ?? 100) / 100 } } : {}) } }));
+        ...(fmt === "sfinal" ? { courts: 1, participantIds: r.seed } : {}),
+        scoring: fmt === "sfinal" ? { mode: "total", target: 4 } : { mode: r.mode, target: r.target }, rounds: r.format === "playoff" || r.format === "gpo" ? null : fmt === "sfinal" ? 10 : (STEP_F.includes(fmt) ? r.rounds : rounds.length), s: { ...tt.s, reg_open: false, reg_was: !!tt.s.reg_open, court_nums: fmt === "sfinal" ? r.courtNums.slice(0, 1) : r.courtNums, ...(fmt === "sfinal" ? { sfinal: { seed: r.seed }, season_league: "none" } : {}), ...(fmt === "gpo" ? { gpo: { size: r.gSize, up: r.gUp, groups: r.gGroups } } : {}), ...(isKf(r.format) ? { kotc: { ...((tt.s || {}).kotc || {}), final: kAm, rounds: r.rounds, target: r.target, final_target: r.kfTarget ?? 32, carry: (r.kfCarry ?? 100) / 100 } } : {}) } }));
       await db.saveGames(games); await db.addLog("Старт турніру: " + tt.name).catch(() => {});
       state._run = null; state.view.run = null; state.view.liveTab = "m"; state.view.liveRound = null; window.scrollTo(0, 0); await reload(); toast(t("run_started"));
     } catch (e) { err(e); }
@@ -1049,16 +1208,42 @@ setLang(detectLang(BOOT.tgLang));
     if (!H.show) return "";
     const tid = tt.id, rs = H.rs, i = rs.indexOf(H.upTo), val = r => (r === H.last ? "" : r);
     const chip = (r, txt, cls) => `<button class="hist-chip ${cls || ""} ${r === H.upTo ? "active" : ""}" data-act="st-r" data-id="${tid}" data-val="${val(r)}">${txt}</button>`;
-    return `<div class="hist" role="group" aria-label="${t("hist_lbl")}"><span class="hist-lbl">${t("hist_lbl")}</span>
+    return `<div class="hist" role="group" aria-label="${tR(tt, "hist_lbl")}"><span class="hist-lbl">${tR(tt, "hist_lbl")}</span>
       <div class="hist-row"><button class="hist-arr" data-act="st-r" data-id="${tid}" data-val="${i > 0 ? val(rs[i - 1]) : ""}" ${i > 0 ? "" : "disabled"} aria-label="‹">‹</button>
       <div class="hist-chips">${rs.slice(0, -1).map(r => chip(r, histLbl(tt, r))).join("")}${chip(H.last, t(live ? "hist_now" : "hist_final"), "fin")}</div>
       <button class="hist-arr" data-act="st-r" data-id="${tid}" data-val="${i < rs.length - 1 ? val(rs[i + 1]) : ""}" ${i < rs.length - 1 ? "" : "disabled"} aria-label="›">›</button></div>
-      ${H.sel ? `<p class="hist-note">${t("hist_note", { r: histLbl(tt, H.sel), n: histLbl(tt, H.last) })}</p>` : ""}</div>`;
+      ${H.sel ? `<p class="hist-note">${tR(tt, "hist_note", { r: histLbl(tt, H.sel), n: histLbl(tt, H.last) })}</p>` : ""}</div>`;
   }
   function mvMap(cur, prev) { if (!prev) return null; const pi = {}; prev.forEach((k, i) => (pi[k] = i)); const m = {}; cur.forEach((k, i) => { if (k in pi) m[k] = pi[k] - i; }); return m; }
-  const mvHtml = (M, k) => { const d = M && M[k]; return d ? `<span class="mv ${d > 0 ? "up" : "dn"}" title="${d > 0 ? "+" : ""}${d}">${d > 0 ? "▲" : "▼"}${Math.abs(d)}</span>` : ""; };
+  const mvHtml = () => ""; // стрелки движения мест убраны по просьбе
   function histScroll(root) { (root || document).querySelectorAll(".hist-chips").forEach(c => { const a = c.querySelector(".active"); if (a) c.scrollLeft = Math.max(0, a.offsetLeft - c.clientWidth / 2 + a.offsetWidth / 2); }); }
 
+  // таблиці груп, сітки плей-оф (як у Pado: вибір сітки, стадії) і підсумкові місця
+  function gpoHtml(tt, games) {
+    const st = gpoOf(tt, games), teams = teamsOf(tt), cfg = gpoCfg(tt), maxG = Math.max(0, ...(cfg.groups || []).map(g => g.length));
+    const P = gpoPlaces(cfg, teams, games), tab = state.view.gpoTab || (P.done ? "f" : st.groupsDone ? "p" : "g");
+    const sgn = d => (d >= 0 ? "+" : "") + d;
+    const seg = `<div class="seg gpo-tabs">${[["g", t("gpo_tab_groups")], ["p", t("gpo_tab_po")], ["f", t("gpo_tab_places")]].map(([k, l]) => `<button class="${tab === k ? "active" : ""}" data-act="gpo-tab" data-val="${k}">${l}</button>`).join("")}</div>`;
+    const mLine = g => { const sc = scoredG(g), wa = sc && g.scoreA > g.scoreB, wb = sc && g.scoreB > g.scoreA;
+      return `<div class="gpo-m"><span class="gpo-pn ${wa ? "gpo-w" : ""}">${pairName(g.teamA)}</span><b class="gpo-sc">${sc ? g.scoreA + ":" + g.scoreB : "–:–"}</b><span class="gpo-pn r ${wb ? "gpo-w" : ""}">${pairName(g.teamB)}</span></div>`; };
+    if (tab === "g") return seg + st.tables.map(tb => `<h4 class="gpo-h">${t("gpo_group", { g: tb.name })}</h4>
+      <table class="tbl gpo-t"><tr><th></th><th>${t("team_col")}</th><th>W-L</th><th>${t("diff")}</th><th>${t("pts")}</th></tr>
+      ${tb.rows.map(r => `<tr class="${r.pos <= cfg.up && cfg.up < maxG ? "gpo-upr" : ""}"><td><span class="pos-badge">${r.pos}</span></td><td class="lb-name team-cell">${pairName(r.players)}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${r.p ? sgn(r.diff) : "–"}</td><td class="lb-elo">${r.pts}</td></tr>`).join("")}</table>
+      <div class="gpo-ms">${games.filter(g => g.label === "g" + tb.name).sort((a, b) => a.round - b.round).map(mLine).join("")}</div>`).join("")
+      + `<p class="tiny tb-note">${cfg.up < maxG ? t("gpo_up_note", { n: cfg.up }) + " " : ""}${t("gpo_tb_note")}</p>`;
+    if (tab === "f") return seg + `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("team_col")}</th></tr>${P.order.map(i => { const pl0 = P.places[i]; return `<tr><td><span class="pos-badge ${pl0 ? medalCls(pl0) : ""}">${pl0 || "–"}</span></td><td class="lb-name team-cell">${pairName(teams[i])}</td></tr>`; }).join("")}</table>${P.done ? "" : `<p class="tiny tb-note">${t("gpo_places_note")}</p>`}`;
+    if (!st.groupsDone) return seg + `<p class="tiny" style="margin:12px 0;">${t("gpo_po_wait")}</p>`;
+    const real = nd => nd.matches.some(m => m.a !== null && m.b !== null);
+    const brs = []; st.tiers.forEach(tr => [...new Set(st.nodes.filter(nd => nd.tier === tr.tier && nd.size > 1 && real(nd)).map(nd => nd.start))].sort((a, b) => a - b).forEach(s0 => brs.push({ key: tr.tier + ":" + s0, tier: tr.tier, start: s0 })));
+    const cur = brs.find(b => b.key === state.view.gpoBr) || brs[0]; if (!cur) return seg;
+    const side = (x, win) => x === null ? `<span class="gpo-bye">${t("gpo_bye")}</span>` : x === undefined ? `<span class="gpo-tbd">${t("gpo_tbd")}</span>` : `<span class="gpo-pn ${win ? "gpo-w" : ""}">${pairName(teams[x])}</span>`;
+    const box = m => { const g = m.game, sc = g && scoredG(g), fl = g && !g.teamA.some(x => (teams[m.a] || []).includes(x)), sa = sc ? (fl ? g.scoreB : g.scoreA) : null, sb = sc ? (fl ? g.scoreA : g.scoreB) : null;
+      if (m.a === null || m.b === null) return `<div class="gpo-bx bye">${side(m.a === null ? m.b : m.a, false)}<span class="gpo-bye">· ${t("gpo_bye")}</span></div>`;
+      return `<div class="gpo-bx"><div class="gpo-bl">${side(m.a, sc && sa > sb)}<b>${sc ? sa : ""}</b></div><div class="gpo-bl">${side(m.b, sc && sb > sa)}<b>${sc ? sb : ""}</b></div></div>`; };
+    const nodes = st.nodes.filter(nd => nd.tier === cur.tier && nd.start === cur.start && nd.size > 1 && real(nd)).sort((a, b) => b.size - a.size);
+    return seg + `<div class="chips-scroll gpo-brs">${brs.map(b => `<span class="chip sm ${b === cur ? "active" : ""}" data-act="gpo-br" data-val="${b.key}">${esc(gpoRange(st, b.tier, b.start))}</span>`).join("")}</div>`
+      + nodes.map(nd => `<h4 class="gpo-h">${nd.size === 2 ? (nd.start === 1 ? t("po_final") : t("gpo_place", { n: nd.start })) : "1/" + nd.size / 2}</h4><div class="gpo-stage">${nd.matches.filter(m => !(m.a === null && m.b === null)).map(box).join("")}</div>`).join("");
+  }
   function standingsHtml(tt, games, prevGames) {
     const sg = games.filter(scoredG), E = computeElo(), tid = tt.id, maxR = Math.max(0, ...sg.map(g => g.round));
     const psg = prevGames ? prevGames.filter(scoredG) : null;
@@ -1071,21 +1256,24 @@ setLang(detectLang(BOOT.tgLang));
           <td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${o.id}">${avatarHtml(o.id, 28)}<span class="plink">${esc(pname(o.id))}</span>${lblHtml(o.id)}${subTag(tt, o.id)}</span></td>
           <td>${c ? (c === 1 ? "👑" : c) : "—"}</td><td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}</td><td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${r.g ? (d >= 0 ? "+" : "") + Math.round(d) : "—"}</td></tr>`; }).join("")}</table>`;
     }
+    if (tt.format === "sfinal") return sfTablesHtml(tt, games);
+    if (tt.format === "gpo") return gpoHtml(tt, games);
     const teams = teamsFor(tt, sg), diff = r => `${r.pts - r.pa >= 0 ? "+" : ""}${r.pts - r.pa}`;
     if (isTeamF(tt.format) && teams.length) {
       const tblT = gs => (tt.format === "playoff" ? playoffPlaces(teams, gs) : teamTable(teams, gs)), tk = r => r.players.slice().sort().join("|");
-      const rows = tblT(sg), M = psg ? mvMap(rows.map(tk), tblT(psg).map(tk)) : null;
-      return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("team_col")}</th>${tt.format === "playoff" ? "" : `<th>${t("pts")}</th>`}<th>W-L</th><th>${t("diff")}</th></tr>
-        ${rows.map((r, i) => `<tr><td><span class="pos-badge ${medalCls(tt.format === "playoff" ? r.place : i + 1)}">${tt.format === "playoff" ? (r.place || "–") : i + 1}</span>${tt.format === "playoff" ? "" : mvHtml(M, tk(r))}</td><td class="lb-name team-cell">${pairName(r.players)}</td>${tt.format === "playoff" ? "" : `<td class="lb-elo">${r.pts}</td>`}<td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td></tr>`).join("")}</table>`;
+      const rows = tblT(sg), M = psg ? mvMap(rows.map(tk), tblT(psg).map(tk)) : null, bhT = tt.format !== "playoff" && rows.some(r => r.showBh);
+      return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("team_col")}</th>${tt.format === "playoff" ? "" : `<th>${t("pts")}</th>`}<th>W-L</th><th>${t("diff")}</th>${bhT ? `<th title="${esc(t("bh_title"))}">Bh</th>` : ""}</tr>
+        ${rows.map((r, i) => `<tr><td><span class="pos-badge ${medalCls(tt.format === "playoff" ? r.place : i + 1)}">${tt.format === "playoff" ? (r.place || "–") : i + 1}</span>${tt.format === "playoff" ? "" : mvHtml(M, tk(r))}</td><td class="lb-name team-cell">${pairName(r.players)}</td>${tt.format === "playoff" ? "" : `<td class="lb-elo">${r.pts}</td>`}<td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td>${bhT ? `<td class="tiny" style="font-size:13px;">${r.showBh ? r.bh : ""}</td>` : ""}</tr>`).join("")}</table>${bhT ? `<p class="tiny tb-note">${t("tb_note")}</p>` : ""}`;
     }
     const ids = tt.participantIds && tt.participantIds.length ? tt.participantIds : [...new Set(games.flatMap(g => g.teamA.concat(g.teamB)))];
     const eloD = id => (E.seq[id] || []).filter(x => x.g.tournamentId === tid && x.g.round <= maxR).reduce((a, x) => a + x.d, 0);
     const ordP = exSort(playerTable(ids, sg), r => r.id), M = psg ? mvMap(ordP.map(r => r.id), exSort(playerTable(ids, psg), r => r.id).map(r => r.id)) : null;
-    return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th><th>Elo</th></tr>
+    const bhP = ordP.some(r => r.showBh && r.g); // Бухгольц виден только при равенстве очков и побед
+    return `<table class="tbl" style="margin-top:6px;"><tr><th></th><th>${t("players")}</th><th>${t("pts")}</th><th>W-L</th><th>${t("diff")}</th>${bhP ? `<th title="${esc(t("bh_title"))}">Bh</th>` : ""}<th>Elo</th></tr>
       ${ordP.map((r, i, arr) => { const d = eloD(r.id), x = EX.has(r.id), pos = x ? 0 : arr.filter((q, k) => k <= i && !EX.has(q.id)).length; return `<tr class="${meCls(r.id)} ${x ? "sub-out" : ""}"><td><span class="pos-badge ${r.pts && !x ? medalCls(pos) : ""}">${x ? "—" : pos}</span>${mvHtml(M, r.id)}</td>
         <td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${r.id}">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}${subTag(tt, r.id)}</span></td>
-        <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td>
-        <td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${r.g ? (d >= 0 ? "+" : "") + Math.round(d) : "—"}</td></tr>`; }).join("")}</table>`;
+        <td class="lb-elo">${r.pts}</td><td>${r.w}-${r.l}${r.d ? "-" + r.d : ""}</td><td>${diff(r)}</td>${bhP ? `<td class="tiny" style="font-size:13px;">${r.showBh && r.g ? r.bh : ""}</td>` : ""}
+        <td class="tiny ${d >= 0 ? "up" : "down"}" style="font-size:13px;">${r.g ? (d >= 0 ? "+" : "") + Math.round(d) : "—"}</td></tr>`; }).join("")}</table>${bhP ? `<p class="tiny tb-note">${t("tb_note")}</p>` : ""}`;
   }
   // широкий экран с мышкой (Mac/ПК): матчи сеткой + таблица сбоку, ввод с клавиатуры
   const DESK_MQ = window.matchMedia ? matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)") : null;
@@ -1101,15 +1289,16 @@ setLang(detectLang(BOOT.tgLang));
     let tab = state.view.liveTab || "m"; if (desk && tab === "t") tab = "m"; // на компьютере таблица всегда рядом
     const isK = tt.format === "kotc", isKF = isK && kotcCfg(tt).final, kR = tt.rounds || 10, hasKF = isK && games.some(g => g.label === "kf");
     const rLbl = r => isK && r > kR ? "Ф" + (r - kR) : String(r);
-    const planned = isK ? kR + (isKF ? 3 : 0) : STEP_F.includes(tt.format) ? Math.max(tt.rounds || 0, maxR) : tt.format === "playoff" ? Math.max(maxR, Math.round(Math.log2(Math.max(2, teamsOf(tt).length)))) : maxR;
+    const gst = tt.format === "gpo" ? gpoOf(tt, games) : null;
+    const planned = tt.format === "gpo" ? maxR : tt.format === "sfinal" ? 10 : isK ? kR + (isKF ? 3 : 0) : STEP_F.includes(tt.format) ? Math.max(tt.rounds || 0, maxR) : tt.format === "playoff" ? Math.max(maxR, Math.round(Math.log2(Math.max(2, teamsOf(tt).length)))) : maxR;
     const nScored = games.filter(scoredG).length;
-    const scLbl = sc.target ? t(sc.mode === "race" ? "sc_race" : "sc_total", { n: sc.target }) : "";
-    const lbl = g => g.label === "kf" ? `<b class="po-lbl">👑 ${t("kotc_final")}</b> · ` : g.label ? `<b class="po-lbl">${t("po_" + g.label)}</b> · ` : isK && posOf(g) === 1 ? "👑 " : "";
+    const scLbl = tt.format === "sfinal" ? t("sf_sc") : sc.target ? t(sc.mode === "race" ? "sc_race" : "sc_total", { n: sc.target }) : "";
+    const lbl = g => g.label === "kf" ? `<b class="po-lbl">👑 ${t("kotc_final")}</b> · ` : g.label === "sf" ? `<b class="po-lbl">👑 ${t("po_sf")}</b> · ` : g.label ? `<b class="po-lbl">${poLbl(tt, g.label, gst)}</b> · ` : isK && posOf(g) === 1 ? "👑 " : "";
     const match = g => { const wa = scoredG(g) && g.scoreA > g.scoreB, wb = scoredG(g) && g.scoreB > g.scoreA, mine = me && g.teamA.concat(g.teamB).includes(me.id);
       const inp = s => `<input class="sc-in" type="number" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" min="0" max="99" data-gid="${g.id}" data-side="${s}" value="${(s === "A" ? g.scoreA : g.scoreB) ?? ""}" aria-label="${t("score")}">`;
       const box = v => `<span class="sbox">${v ?? "–"}</span>`;
       return `<div class="match live-m ${mine ? "mine" : ""} ${scoredG(g) ? "is-done" : ""}" data-gid="${g.id}">
-        <div class="court-lbl"><span>${lbl(g)}${esc(courtLbl(g))}${mine ? ` · <b class="your-m">${t("your_match")}</b>` : ""}</span>${edit ? `<span class="m-tools"><button type="button" class="m-edit" tabindex="-1" data-act="game-edit" data-gid="${g.id}" title="${esc(t("ge_title"))}" aria-label="${esc(t("ge_title"))}">✎</button><button type="button" class="sc-ok ${scoredG(g) ? "saved" : ""}" tabindex="-1" aria-label="${t("save")}">✓</button></span>` : ""}</div>
+        <div class="court-lbl"><span>${lbl(g)}${esc(courtLbl(g))}${mine ? ` · <b class="your-m">${t("your_match")}</b>` : ""}</span>${edit ? `<span class="m-tools">${tt.format === "gpo" ? "" : `<button type="button" class="m-edit" tabindex="-1" data-act="game-edit" data-gid="${g.id}" title="${esc(t("ge_title"))}" aria-label="${esc(t("ge_title"))}">✎</button>`}<button type="button" class="sc-ok ${scoredG(g) ? "saved" : ""}" tabindex="-1" aria-label="${t("save")}">✓</button></span>` : ""}</div>
         <div class="mrow"><div class="pair ${wa ? "winner" : ""}">${pl(g.teamA[0])}<small>${pl(g.teamA[1])}</small></div>
           <div class="score">${edit ? inp("A") : box(g.scoreA)}<span class="colon">:</span>${edit ? inp("B") : box(g.scoreB)}</div>
           <div class="pair right ${wb ? "winner" : ""}">${pl(g.teamB[0])}<small>${pl(g.teamB[1])}</small></div></div></div>`; };
@@ -1120,19 +1309,19 @@ setLang(detectLang(BOOT.tgLang));
       : `<span class="chip sm rnd-chip future">${rLbl(r)}</span>`).join("");
     let controls = "";
     if (edit && !fix) {
-      const curDone = done(cur), nextLbl = r => { const g0 = byR(r)[0]; return g0 && g0.label === "kf" ? t("kotc_final_m", { n: r - kR }) : g0 && g0.label ? t("po_" + g0.label) : t("round_n", { n: r }); };
+      const curDone = done(cur), nextLbl = r => { const g0 = byR(r)[0]; return g0 && g0.label === "kf" ? t("kotc_final_m", { n: r - kR }) : g0 && g0.label && tt.format !== "gpo" ? t("po_" + g0.label) : t("round_n", { n: r }); };
       if (curDone && cur < maxR) controls = `<button class="btn primary block" data-act="live-round" data-val="${cur + 1}">${t("go_next", { what: nextLbl(cur + 1) })} ▸</button>`;
       else if (isK && (hasKF || (!isKF && maxR >= kR)) && cur === maxR) controls = curDone ? `<div class="all-done">🏁 ${t("all_rounds_done")}</div>` : `<p class="tiny" style="text-align:center;margin:4px 0;">${t("fill_round_first", { n: rLbl(cur) })}</p>`;
       else if (STEP_F.includes(tt.format) && cur === maxR) controls = curDone
         ? `<button class="btn primary block" data-act="live-next" data-id="${tid}">${isK && maxR >= kR ? "👑 " + t("kotc_make_final") : maxR < planned ? t("next_round", { n: maxR + 1 }) : t("extra_round")}</button>`
         : `<p class="tiny" style="text-align:center;margin:4px 0;">${t("fill_round_first", { n: maxR })}${maxR < planned ? " · " + t("then_next", { n: maxR + 1 }) : ""}</p>`;
-      else if (!curDone) controls = `<p class="tiny" style="text-align:center;margin:4px 0;">${tt.format === "playoff" ? t("po_auto") : t("fill_round_first", { n: cur })}</p>`;
-      else if (cur === maxR) controls = `<div class="all-done">🏁 ${t("all_rounds_done")}</div>`;
+      else if (!curDone) controls = `<p class="tiny" style="text-align:center;margin:4px 0;">${tt.format === "playoff" ? t("po_auto") : tt.format === "gpo" ? t("gpo_auto") : tR(tt, "fill_round_first", { n: cur })}${tt.format === "sfinal" && cur <= 6 && maxR === 6 ? " · " + t("sf_auto") : ""}</p>`;
+      else if (cur === maxR) controls = `<div class="all-done">🏁 ${tR(tt, "all_rounds_done")}</div>`;
     }
     // админ: добавить раунд в конец (американо и пары — в любой момент, даже после финиша) и удалить любой раунд вместе со счётом
     // Админ раунда: + раунд (в т.ч. вернуть удалённый), пересобрать пары по прошлому раунду, очистить счета, очки раунда, замена, удалить
     const stepF = STEP_F.includes(tt.format), g0 = byR(cur)[0], curT = g0 ? rTarget(tt, g0) : null, curScored = byR(cur).some(scoredG);
-    const canAdd = edit && cur === maxR && tt.format !== "playoff" && !(isK && hasKF) && (!stepF || (done(cur) && (fix || !controls)));
+    const canAdd = edit && cur === maxR && tt.format !== "playoff" && tt.format !== "sfinal" && tt.format !== "gpo" && !(isK && hasKF) && (!stepF || (done(cur) && (fix || !controls)));
     const canRebuild = edit && stepF && cur > 1 && done(cur - 1) && (!isK || !hasKF || (g0 && g0.label === "kf") || cur <= kR);
     const roundAdmin = edit && maxR ? `<div class="rnd-admin">
         ${canAdd ? `<button class="btn sm" data-act="round-add" data-id="${tid}">+ ${isK && maxR >= kR ? "👑 " + t("kotc_make_final") : t("round_add")}</button>` : ""}
@@ -1140,7 +1329,7 @@ setLang(detectLang(BOOT.tgLang));
         ${curScored ? `<button class="btn sm ghost" data-act="round-clear" data-id="${tid}" data-val="${cur}">🧹 ${t("round_clear")}</button>` : ""}
         ${curT ? `<button class="btn sm ghost" data-act="round-pts" data-id="${tid}" data-val="${cur}">🎯 ${t("round_pts", { n: curT })}</button>` : ""}
         ${!fix && games.some(g => !scoredG(g)) ? `<button class="btn sm ghost" data-act="sub-open" data-id="${tid}">⇄ ${t("sub_btn")}</button>` : ""}
-        <button class="btn sm ghost danger" data-act="round-del" data-id="${tid}" data-val="${cur}">🗑 ${t("round_del", { n: rLbl(cur) })}</button></div>` : "";
+        ${tt.format === "sfinal" || tt.format === "gpo" ? "" : `<button class="btn sm ghost danger" data-act="round-del" data-id="${tid}" data-val="${cur}">🗑 ${t("round_del", { n: rLbl(cur) })}</button>`}</div>` : "";
     const allDone = games.length && games.every(scoredG);
     const tableCard = () => { const H = histInfo(tt, games), fin = tt.status === "played";
       return `<div class="card live-tbl"><h3>${t("standings")}${desk ? ` <span class="tiny">${t("scored_n", { a: nScored, b: games.length })}</span>` : ""}</h3>${nScored ? "" : `<p class="tiny">${t("no_scores_yet")}</p>`}${histBar(tt, H, !fin)}${standingsHtml(tt, H.show ? upToG(games, H.upTo) : games, H.show ? upToG(games, H.prev) : null)}</div>`; };
@@ -1155,9 +1344,9 @@ setLang(detectLang(BOOT.tgLang));
       <div class="seg live-tabs"><button class="${tab === "m" ? "active" : ""}" data-act="live-tab" data-val="m">${t("live_matches")}${desk ? " + " + t("live_table").toLowerCase() : ""}</button>${desk ? "" : `<button class="${tab === "t" ? "active" : ""}" data-act="live-tab" data-val="t">${t("live_table")}</button>`}<button class="${tab === "z" ? "active" : ""}" data-act="live-tab" data-val="z">🎲 ${t("tt_tab_raffle")}</button></div>
       ${tab === "z" ? raffleTabHtml(tt) : tab === "t" ? tableCard() : `${desk ? `<div class="live-grid"><div class="live-main">` : ""}
         <div class="chips-scroll rnd-chips">${chips}</div>
-        <h3 class="sub-h" style="margin-top:6px;">${isK && cur > kR ? "👑 " + t("kotc_final_m", { n: cur - kR }) : t("round_n", { n: cur }) + (planned > 1 ? ` <span class="tiny">/ ${isK ? kR : planned}</span>` : "")}${tt.s.rt && tt.s.rt[cur] ? ` <span class="rt-ovr">🎯 ${t(byR(cur)[0] && sumMode(tt, byR(cur)[0]) ? "sc_total" : "sc_race", { n: tt.s.rt[cur] })}</span>` : ""}</h3>
+        <h3 class="sub-h" style="margin-top:6px;">${isK && cur > kR ? "👑 " + t("kotc_final_m", { n: cur - kR }) : t(tt.format === "sfinal" ? "sf_match_n" : "round_n", { n: cur }) + (planned > 1 && tt.format !== "gpo" ? ` <span class="tiny">/ ${isK ? kR : planned}</span>` : "")}${tt.s.rt && tt.s.rt[cur] ? ` <span class="rt-ovr">🎯 ${t(byR(cur)[0] && sumMode(tt, byR(cur)[0]) ? "sc_total" : "sc_race", { n: tt.s.rt[cur] })}</span>` : ""}</h3>
         ${edit && !fix && cur === firstOpen && nScored === 0 && !desk ? `<p class="tiny" style="margin:0 0 10px;">${t("live_hint_admin")}</p>` : ""}
-        ${edit && desk ? `<p class="tiny kb-hint"><kbd>Tab</kbd> ${t("kb_tab")} · <kbd>Enter</kbd> ${t("kb_enter")} · <kbd>←</kbd><kbd>→</kbd> ${t("kb_rounds")}</p>` : ""}
+        ${edit && desk ? `<p class="tiny kb-hint"><kbd>Tab</kbd> ${t("kb_tab")} · <kbd>Enter</kbd> ${t("kb_enter")} · <kbd>←</kbd><kbd>→</kbd> ${tR(tt, "kb_rounds")}</p>` : ""}
         <div class="live-ms">${byR(cur).map(match).join("")}</div>
         ${resting.length ? `<p class="tiny rest-line">💤 ${t("rest")}: ${resting.join(", ")}</p>` : ""}
         ${controls ? `<div style="margin:12px 0;">${controls}</div>` : ""}
@@ -1173,7 +1362,18 @@ setLang(detectLang(BOOT.tgLang));
     if ((a == null) !== (b == null)) { if (explicit) { toast(t("score_both")); (a == null ? ia : ib).focus(); } return false; } // ждём второе число
     if (a === g.scoreA && b === g.scoreB) { markOk(box, a != null); return true; }
     const tt = byId(state.tournaments, g.tournamentId);
-    if ((tt.format === "playoff" || (tt.format === "kotc" && g.label !== "kf")) && a != null && a === b) { markOk(box, false, true); if (explicit) toast(t("need_winner")); return false; } // ничья: молча ждём правки второго поля, на ✓ — подсказка
+    if ((tt.format === "playoff" || (tt.format === "kotc" && g.label !== "kf") || g.label === "s58" || g.label === "sf" || (tt.format === "gpo" && gpoParseLabel(g.label))) && a != null && a === b) { markOk(box, false, true); if (explicit) toast(t("need_winner")); return false; } // ничья: молча ждём правки второго поля, на ✓ — подсказка
+    // отказались менять — возвращаем в поля сохранённый счёт
+    const undo = () => { ia.value = g.scoreA ?? ""; ib.value = g.scoreB ?? ""; markOk(box, scoredG(g), false); return false; };
+    if (tt.format === "gpo" && a != null && box.dataset.gpoOk !== a + ":" + b) { const n = gpoConflicts(tt, g, a, b); // зміна зачіпає вже зіграні матчі плей-оф
+      if (n) { if (!explicit || box.dataset.asking) { markOk(box, false, true); return false; }
+        box.dataset.asking = "1"; const yes = await ask(t("gpo_conflict_q", { n })); delete box.dataset.asking;
+        if (!yes) return undo(); box.dataset.gpoOk = a + ":" + b; } }
+    // финал сезона: правка счёта группы меняет тех, кто уже сыграл во второй стадии — спрашиваем ДО сохранения
+    if (tt.format === "sfinal" && a != null && b != null && box.dataset.sfOk !== a + ":" + b && sfConflict(tt, g, a, b)) {
+      if (!explicit || box.dataset.asking) { markOk(box, false, true); return false; }
+      box.dataset.asking = "1"; const yes = await ask(t("sf_restage_q")); delete box.dataset.asking;
+      if (!yes) return undo(); box.dataset.sfOk = a + ":" + b; state._sfRestage = tt.id; }
     const tgt = sumMode(tt, g) ? rTarget(tt, g) : null;
     if (a != null && tgt && a + b !== tgt && box.dataset.sumOk !== a + ":" + b) {
       if (!explicit) { markOk(box, false, true); return false; } // человек ещё правит второе число — спросим, когда нажмёт ✓
@@ -1191,10 +1391,10 @@ setLang(detectLang(BOOT.tgLang));
     savingN++; saveEpoch++;
     try { await db.saveScore(g.id, a, b); markOk(box, a != null); }
     catch (e) { savingN--; g.scoreA = prevA; g.scoreB = prevB; markOk(box, false, true); err(e); return false; }
-    try { if (tt.format === "playoff") { try { await playoffAdvance(tt); } catch (e) { err(e); } } } finally { savingN--; }
+    try { if (tt.format === "playoff") { try { await playoffAdvance(tt); } catch (e) { err(e); } } if (tt.format === "sfinal") { try { await sfinalAdvance(tt); } catch (e) { err(e); } } if (tt.format === "gpo") { try { await gpoAdvance(tt); } catch (e) { err(e); } } } finally { savingN--; }
     const nowDone = tGamesOf(tt.id).filter(x => x.round === g.round).every(scoredG);
     state.view.liveRound = g.round;
-    if (nowDone && !wasDone) toast(g.label === "kf" ? t("kotc_final_m", { n: g.round - (tt.rounds || 10) }) + " ✓" : t("round_done", { n: g.round }));
+    if (nowDone && !wasDone) toast(g.label === "kf" ? t("kotc_final_m", { n: g.round - (tt.rounds || 10) }) + " ✓" : tR(tt, "round_done", { n: g.round }));
     // KotC: поменялся победитель в раунде, после которого уже составлены следующие — расстановка зависела от старого результата
     if (tt.format === "kotc" && g.label !== "kf" && prevWin && a != null && Math.sign(a - b) !== prevWin) {
       const later = tGamesOf(tt.id).filter(x => x.round > g.round);
@@ -1211,6 +1411,36 @@ setLang(detectLang(BOOT.tgLang));
   }
   // кнопка ✓ матча: оранжевая — есть несохранённые цифры, зелёная — сохранено
   const markOk = (box, saved, dirty) => { const ok = box && box.querySelector(".sc-ok"); if (!ok) return; ok.classList.toggle("dirty", !!dirty); ok.classList.toggle("saved", !!saved && !dirty); };
+  // групи + плей-оф: щойно відомі обидві пари матчу — створюємо його; змінився результат — переставляємо ще не зіграні
+  // скільки вже зіграних матчів плей-оф зачепить зміна рахунку матчу g на a:b (пари в них стануть інші)
+  function gpoConflicts(tt, g, a, b) {
+    const gs = tGamesOf(tt.id).map(x => x.id === g.id ? { ...x, scoreA: a, scoreB: b } : x), st = gpoOf(tt, gs), used = new Set();
+    st.nodes.forEach(nd => nd.matches.forEach(m => { if (m.game && !m.stale) used.add(m.game.id); }));
+    return gs.filter(x => gpoParseLabel(x.label) && scoredG(x) && x.id !== g.id && !used.has(x.id)).length;
+  }
+  async function gpoAdvance(tt) {
+    const upd = new Map(), del = new Set(), courts = Math.max(1, tt.courts || 1); let made = 0;
+    for (let pass = 0; pass < 8; pass++) {
+      const gs = tGamesOf(tt.id), st = gpoOf(tt, gs); let ch = false;
+      // пари в матчі змінились (адмін підтвердив) — переставляємо, рахунок такого матчу стираємо
+      st.create.filter(c => c.fix).forEach(c => { const g = c.fix; g.teamA = c.teamA; g.teamB = c.teamB; g.scoreA = null; g.scoreB = null; upd.set(g.id, g); ch = true; });
+      const used = new Set(); st.nodes.forEach(nd => nd.matches.forEach(m => { if (m.game) used.add(m.game.id); })); st.create.forEach(c => { if (c.fix) used.add(c.fix.id); });
+      gs.filter(g => gpoParseLabel(g.label) && !used.has(g.id)).forEach(g => { del.add(g.id); upd.delete(g.id); state.games = state.games.filter(x => x !== g); ch = true; });
+      const live = tGamesOf(tt.id), fresh = st.create.filter(c => !c.fix);
+      let maxR = Math.max(0, ...live.map(g => g.round)), rd = live.filter(g => g.round === maxR);
+      fresh.forEach(c => {
+        const busy = new Set(rd.flatMap(g => g.teamA.concat(g.teamB)));
+        if (rd.length >= courts || (rd.length && rd.every(scoredG)) || rd.some(g => !gpoParseLabel(g.label)) || c.teamA.concat(c.teamB).some(x => busy.has(x))) { maxR++; rd = []; }
+        const key = x => x.court + "|" + (x.courtName || ""), taken = new Set(rd.map(key)); let ci = 1; while (ci < 50 && taken.has(key(courtOf(tt.s.court_nums, ci)))) ci++;
+        const g = { id: freshGameId(tt.id, maxR, ci), tournamentId: tt.id, round: maxR, ...courtOf(tt.s.court_nums, ci), teamA: c.teamA, teamB: c.teamB, scoreA: null, scoreB: null, label: c.label };
+        rd.push(g); upd.set(g.id, g); state.games.push(g); del.delete(g.id); made++; ch = true;
+      });
+      if (!ch) break;
+    }
+    if (del.size) await db.deleteGames([...del]);
+    if (upd.size) await db.saveGames([...upd.values()]);
+    if (made) toast(t("po_next_ready"));
+  }
   async function playoffAdvance(tt) {
     const gs = tGamesOf(tt.id), maxR = Math.max(...gs.map(g => g.round)), upd = [];
     for (let r = 1; r <= maxR; r++) {
@@ -1237,8 +1467,9 @@ setLang(detectLang(BOOT.tgLang));
       }
     }
     const sm = subMap(tt, maxR + 1), ids2 = [...new Set(ids.map(sm))];
-    const ms = tt.format === "mexicano" ? mexicanoRound(ids2, gs, courts, S) : tt.format === "kotc" ? kotcRound(ids2, gs.filter(g => g.round === maxR).sort((a, b) => posOf(a) - posOf(b)), courts) : swissRound(ids2, gs, courts, S, 2);
+    let ms = tt.format === "mexicano" ? mexicanoRound(ids2, gs, courts, S) : tt.format === "kotc" ? kotcRound(ids2, gs.filter(g => g.round === maxR).sort((a, b) => posOf(a) - posOf(b)), courts) : swissRound(ids2, gs, courts, S, 2);
     if (!ms || !ms.length) return;
+    if (tt.format !== "kotc") ms = courtMix([ms], mixHist(gs))[0];
     const r = maxR + 1, rows = ms.map(([a, b], i) => ({ id: freshGameId(tid, r, i + 1), tournamentId: tid, round: r, ...courtOf(tt.s.court_nums, i + 1), teamA: a.map(sm), teamB: b.map(sm), scoreA: null, scoreB: null, label: null }));
     // состав турнира не трогаем: выбывшие остаются в таблице со своими очками, расстановка идёт по заменам (ids2)
     const addIds = ids2.filter(x => !ids.includes(x));
@@ -1248,8 +1479,9 @@ setLang(detectLang(BOOT.tgLang));
   async function addRound(tid) {
     const tt = byId(state.tournaments, tid); if (!tt) return; const gs = tGamesOf(tid), maxR = gs.length ? Math.max(...gs.map(g => g.round)) : 0, courts = tt.courts || 2;
     const sm = subMap(tt, maxR + 1), ms0 = tt.format === "americano" ? americanoNext([...new Set((tt.participantIds || []).map(sm))], gs, courts) : teamNextRound(teamsFor(tt, gs).map(tm => tm.map(sm)), gs, courts);
-    const ms = ms0 && ms0.map(([a, b]) => [a.map(sm), b.map(sm)]);
+    let ms = ms0 && ms0.map(([a, b]) => [a.map(sm), b.map(sm)]);
     if (!ms || !ms.length) { toast(t("round_add_fail")); return; }
+    ms = courtMix([ms], mixHist(gs))[0];
     const r = maxR + 1, rows = ms.map(([a, b], i) => ({ id: freshGameId(tid, r, i + 1), tournamentId: tid, round: r, ...courtOf(tt.s.court_nums, i + 1), teamA: a, teamB: b, scoreA: null, scoreB: null, label: null }));
     try { await db.saveGames(rows); if (r > (tt.rounds || 0)) await db.saveTournament(tRow(tt, { rounds: r })); state.view.liveRound = r; await reload(); toast(t("round_ready", { n: r })); } catch (e) { err(e); }
   }
@@ -1267,7 +1499,7 @@ setLang(detectLang(BOOT.tgLang));
       <label class="field"><span class="lbl">${t("sub_out")}</span><select id="subOut"><option value="">—</option>${inPlay.map(opt).join("")}</select></label>
       <label class="field"><span class="lbl">${t("sub_in")}</span><select id="subIn"><option value="">—</option>${regs.length ? `<optgroup label="${t("sub_reg")}">${regs.map(opt).join("")}</optgroup>` : ""}<optgroup label="${t("sub_all")}">${others.map(opt).join("")}</optgroup></select></label>
       <div class="sub-fld"><span class="lbl">${t("sub_why")}</span>${seg("subWhy", [["inj", "🚑 " + t("sub_why_inj")], ["dq", "⛔ " + t("sub_why_dq")], ["oth", "⇄ " + t("sub_why_oth")]], "inj")}</div>
-      <div class="sub-fld"><span class="lbl">${t("sub_when")}</span>${seg("subWhen", [["now", t("sub_when_now")], ["next", t("sub_when_next")]], "now")}<p class="tiny" id="subWhenHint" style="margin:6px 0 0;"></p></div>
+      ${tt.format === "sfinal" ? `<p class="tiny" style="margin:0 0 10px;">${t("sf_sub_hint")}</p>` : ""}<div class="sub-fld"><span class="lbl">${t("sub_when")}</span>${seg("subWhen", [["now", t("sub_when_now")], ["next", tR(tt, "sub_when_next")]], "now")}<p class="tiny" id="subWhenHint" style="margin:6px 0 0;"></p></div>
       <label class="chk-row" id="subPrizeRow"><input type="checkbox" id="subPrize" checked> <span>${t("sub_prize")}</span></label>
       <p class="tiny" id="subWhyHint" style="margin:4px 0 12px;"></p>
       <button type="button" class="btn primary block" data-x="go">${t("sub_go")}</button>`);
@@ -1276,7 +1508,7 @@ setLang(detectLang(BOOT.tgLang));
       d.querySelector("#subPrizeRow").hidden = why === "dq";
       d.querySelector("#subWhyHint").textContent = why === "dq" ? t("sub_dq_hint") : d.querySelector("#subPrize").checked ? t("sub_keep_hint") : t("sub_noprize_hint");
       const curOpen = o ? Math.min(...open.filter(g => g.teamA.concat(g.teamB).includes(o)).map(g => g.round)) : null;
-      d.querySelector("#subWhenHint").textContent = !o ? "" : when === "now" ? t("sub_when_now_hint", { n: curOpen }) : t("sub_when_next_hint", { n: curOpen, m: curOpen + 1 }); };
+      d.querySelector("#subWhenHint").textContent = !o ? "" : when === "now" ? tR(tt, "sub_when_now_hint", { n: curOpen }) : tR(tt, "sub_when_next_hint", { n: curOpen, m: curOpen + 1 }); };
     d.querySelectorAll(".sub-seg button").forEach(b => b.onclick = () => { b.parentElement.querySelectorAll("button").forEach(x => x.classList.toggle("active", x === b)); sync(); });
     d.querySelector("#subOut").onchange = sync; d.querySelector("#subPrize").onchange = sync; sync();
     d.querySelector('[data-x="go"]').onclick = async ev => { const o = d.querySelector("#subOut").value, n = d.querySelector("#subIn").value; if (!o || !n) { toast(t("sub_pick")); return; }
@@ -1289,12 +1521,12 @@ setLang(detectLang(BOOT.tgLang));
       // выбывший остаётся в составе (его очки видны в таблице), новый добавляется; расстановка дальше идёт по замене
       const pids = (tt.participantIds || []).slice(); if (!pids.includes(n)) pids.push(n);
       const subs = subsOf(tt).concat([{ o, n, why, from, prize, at: new Date().toISOString() }]);
-      try { if (rows.length) await db.saveGames(rows); await db.saveTournament(tRow(tt, { participantIds: pids, s: { ...tt.s, subs } })); d.remove(); await reload(); toast(t("sub_done", { a: pname(o), b: pname(n) })); }
+      try { if (rows.length) await db.saveGames(rows); await db.saveTournament(tRow(tt, { participantIds: pids, ...(tt.format === "gpo" ? { teams: (tt.teams || []).map(x => ({ ...x, players: (x.players || x).map(y => y === o ? n : y) })) } : {}), s: { ...tt.s, subs } })); d.remove(); await reload(); toast(t("sub_done", { a: pname(o), b: pname(n) })); }
       catch (e) { btn.classList.remove("busy"); err(e); } };
   }
   // удалить любой раунд со счётом; следующие раунды сдвигаются на номер вниз
   async function deleteRound(tid, r) {
-    const tt = byId(state.tournaments, tid); if (!tt) return; const gs = tGamesOf(tid), del = gs.filter(g => g.round === r); if (!del.length) return;
+    const tt = byId(state.tournaments, tid); if (!tt || tt.format === "sfinal" || tt.format === "gpo") return; const gs = tGamesOf(tid), del = gs.filter(g => g.round === r); if (!del.length) return;
     const scored = del.some(scoredG); if (!(await ask(t(scored ? "round_del_q_sc" : "round_del_q", { n: r })))) return;
     const isKs = tt.format === "kotc" && !del.some(g => g.label === "kf"), kf = isKs ? gs.filter(g => g.label === "kf") : [];
     if (kf.some(scoredG)) { toast(t("round_del_final_first"), 5000); return; } // финал собран по этим раундам — сначала его
@@ -1312,10 +1544,12 @@ setLang(detectLang(BOOT.tgLang));
     const tt = byId(state.tournaments, tid); if (!tt) return; const gs = tGamesOf(tid), cur = gs.filter(g => g.round === r);
     const isKf = cur.some(g => g.label === "kf"), dep = STEP_F.includes(tt.format) && !isKf ? gs.filter(g => g.round > r) : [];
     if (dep.some(scoredG)) { toast(t("round_clear_later", { n: r }), 5000); return; }
-    if (!(await ask(t(dep.length ? "round_clear_q_dep" : "round_clear_q", { n: r })))) return;
+    if (tt.format === "gpo") { const cl = gs.map(x => cur.includes(x) ? { ...x, scoreA: null, scoreB: null } : x), st = gpoOf(tt, cl), used = new Set(); st.nodes.forEach(nd => nd.matches.forEach(m => { if (m.game && !m.stale) used.add(m.game.id); }));
+      if (cl.some(x => gpoParseLabel(x.label) && scoredG(x) && !used.has(x.id))) { toast(t("round_clear_later", { n: r }), 5000); return; } }
+    if (!(await ask(tR(tt, dep.length ? "round_clear_q_dep" : "round_clear_q", { n: r })))) return;
     try { if (dep.length) { await db.deleteGames(dep.map(g => g.id)); state.games = state.games.filter(x => !dep.includes(x)); }
-      await db.saveGames(cur.map(g => ({ ...g, scoreA: null, scoreB: null }))); cur.forEach(g => { g.scoreA = null; g.scoreB = null; });
-      state.view.liveRound = r; await reload(); toast(t("round_cleared", { n: r })); } catch (e) { err(e); }
+      await db.saveGames(cur.map(g => ({ ...g, scoreA: null, scoreB: null }))); cur.forEach(g => { g.scoreA = null; g.scoreB = null; }); if (tt.format === "gpo") await gpoAdvance(tt);
+      state.view.liveRound = r; await reload(); toast(tR(tt, "round_cleared", { n: r })); } catch (e) { err(e); }
   }
   // пересобрать пары раунда по итогам предыдущего (поправили прошлый раунд); весь финал KotC — по 10-му раунду
   async function rebuildRound(tid, r) {
@@ -1362,11 +1596,11 @@ setLang(detectLang(BOOT.tgLang));
   function roundPtsSheet(tid, r) {
     const tt = byId(state.tournaments, tid); if (!tt) return; const g0 = tGamesOf(tid).find(g => g.round === r); if (!g0) return;
     const def = g0.label === "kf" ? kotcCfg(tt).final_target : ((tt.scoring && tt.scoring.target) || 21), curV = rTarget(tt, g0) || def;
-    const d = sheet("🎯 " + t("round_pts_title", { n: r }), `<p class="tiny" style="margin:0 0 10px;">${t(sumMode(tt, g0) ? "round_pts_hint_total" : "round_pts_hint_race", { d: def })}</p>
+    const d = sheet("🎯 " + tR(tt, "round_pts_title", { n: r }), `<p class="tiny" style="margin:0 0 10px;">${t(sumMode(tt, g0) ? "round_pts_hint_total" : "round_pts_hint_race", { d: def })}</p>
       <label class="field"><span class="lbl">${t("round_pts_lbl")}</span><input type="number" id="rtVal" min="1" max="99" inputmode="numeric" value="${curV}"></label>
       <div class="grid2"><button type="button" class="btn" data-x="reset">${t("round_pts_reset", { d: def })}</button><button type="button" class="btn primary" data-x="go">${t("save")}</button></div>`);
     const save = async v => { const rt = { ...((tt.s && tt.s.rt) || {}) }; if (!v || v === def) delete rt[r]; else rt[r] = v;
-      try { await db.saveTournament(tRow(tt, { s: { ...tt.s, rt } })); d.remove(); await reload(); toast(t("round_pts_done", { n: r, v: v || def })); } catch (e) { err(e); } };
+      try { await db.saveTournament(tRow(tt, { s: { ...tt.s, rt } })); d.remove(); await reload(); toast(tR(tt, "round_pts_done", { n: r, v: v || def })); } catch (e) { err(e); } };
     d.querySelector('[data-x="go"]').onclick = () => { const v = Math.round(+d.querySelector("#rtVal").value); if (!(v >= 1 && v <= 99)) { toast(t("round_pts_bad")); return; } save(v); };
     d.querySelector('[data-x="reset"]').onclick = () => save(null);
   }
@@ -1379,7 +1613,8 @@ setLang(detectLang(BOOT.tgLang));
   async function finishRun(tid) {
     const tt = byId(state.tournaments, tid), gs = tGamesOf(tid), open = gs.filter(g => !scoredG(g));
     if (open.length === gs.length) { toast(t("no_scores_yet")); return; }
-    if (!(await ask(open.length ? t("finish_confirm_open", { n: open.length }) : t("finish_confirm")))) return;
+    const st2 = gs.filter(g => g.label === "sf" || g.label === "s58"), sfOpen = tt.format === "sfinal" && (st2.length < 6 || st2.some(g => !scoredG(g)));
+    if (!(await ask(sfOpen ? t("sf_finish_q", { n: st2.filter(g => !scoredG(g)).length + Math.max(0, 6 - st2.length) }) : open.length ? t("finish_confirm_open", { n: open.length }) : t("finish_confirm")))) return;
     try { await db.deleteGames(open.map(g => g.id)); await db.saveTournament(tRow(tt, { status: "played" })); await db.addLog("Завершив турнір: " + tt.name).catch(() => {});
       state.view.liveRound = null; state.view.roundsOpen = null; window.scrollTo(0, 0); await reload(); toast(t("finished_toast")); } catch (e) { err(e); }
   }
@@ -1393,7 +1628,7 @@ setLang(detectLang(BOOT.tgLang));
   const curSeason = () => SEASONS.find(s => today() <= s.end) || SEASONS[SEASONS.length - 1];
   const LEAGUES = ["D", "C"];
   // лига турнира: вручную из настроек или по уровню допуска
-  // "split" — смешанный турнир (D+ / C−): каждый игрок получает очки в своей лиге (лигу игрока назначает админ, по умолчанию — по уровню)
+  // "split" — смешанный турнир (D+ / C−): место и очки — по общей таблице турнира, а идут они в лигу игрока (лигу назначает админ, по умолчанию — по уровню)
   const tLeague = tt => { const v = tt.s.season_league; if (v === "none" || isGameT(tt) || isTestT(tt)) return null; if (LEAGUES.includes(v) || v === "split") return v;
     const lo = tt.s.level_min != null ? +tt.s.level_min : null, hi = tt.s.level_max != null ? +tt.s.level_max : null;
     if (lo != null && hi != null && lo < 2.5 && hi >= 2.5 && hi < 3.5) return "split";
@@ -1445,13 +1680,15 @@ setLang(detectLang(BOOT.tgLang));
     let rows, unitPairs = false;
     const teams = teamsFor(tt, sg);
     if (tt.format === "kotc") rows = kotcInfo(tt, tGamesOf(tt.id)).order.filter(o => sg.some(g => g.teamA.concat(g.teamB).includes(o.id))).map(o => ({ ids: [o.id], key: o.key }));
+    else if (tt.format === "sfinal") rows = sfinalPlaces(sfSeed(tt), sfG(tt, tGamesOf(tt.id))).map((id, i) => ({ ids: [id], key: "sf" + i }));
     else if (isTeamF(tt.format) && teams.length) {
       unitPairs = true;
+      if (tt.format === "gpo") { const P = gpoPlaces(gpoCfg(tt), teams, tGamesOf(tt.id)); rows = P.order.map((i, k) => ({ ids: teams[i], key: "gpo" + (P.places[i] || 900 + k) })); } else
       rows = (tt.format === "playoff" ? playoffPlaces(teams, sg).map(r => ({ ids: r.players, key: [r.place || 99, -r.out, -r.pts].join() }))
-        : teamTable(teams, sg).map(r => ({ ids: r.players, key: [r.pts, r.w, r.pts - r.pa].join() }))).filter(r => r.ids.length);
+        : teamTable(teams, sg).map(r => ({ ids: r.players, key: r.key }))).filter(r => r.ids.length);
     } else {
       const ids = [...new Set(sg.flatMap(g => g.teamA.concat(g.teamB)))];
-      rows = playerTable(ids, sg).filter(r => r.g > 0).map(r => ({ ids: [r.id], key: [r.pts, r.w, r.pts - r.pa].join() }));
+      rows = playerTable(ids, sg).filter(r => r.g > 0).map(r => ({ ids: [r.id], key: r.key }));
     }
     if (only) rows = rows.map(r => ({ ...r, ids: r.ids.filter(id => only.has(id)) })).filter(r => r.ids.length);
     const ex = subExcl(tt); if (ex.size) rows = rows.map(r => ({ ...r, ids: r.ids.filter(id => !ex.has(id)) })).filter(r => r.ids.length);
@@ -1473,8 +1710,9 @@ setLang(detectLang(BOOT.tgLang));
     const by = {}, out = seasonOut(season, lg), off = seasonOff(season);
     ts.forEach(tt => { let only = null;
       if (tLeague(tt) === "split") { const ids = [...new Set(tGamesOf(tt.id).filter(scoredG).flatMap(g => g.teamA.concat(g.teamB)))]; only = new Set(ids.filter(id => splitLg(tt, id) === lg)); if (!only.size) return; }
-      const pl = tournamentPlaces(tt, only); if (!pl) return;
-      Object.entries(pl).forEach(([id, r]) => { if (out[id] || (off[id] && tt.date >= off[id])) return; const x = by[id] = by[id] || { id, pts: 0, n: 0, wins: 0, pod: 0, list: [] }; x.pts += r.pts; x.n++; if (r.place === 1) x.wins++; if (r.place <= 3) x.pod++; x.list.push({ tt, ...r }); }); });
+      // место, «обошёл» и бонус за топ-3 — по общей таблице турнира; в смешанном турнире очки игрока идут только в его лигу
+      const pl = tournamentPlaces(tt); if (!pl) return;
+      Object.entries(pl).forEach(([id, r]) => { if (only && !only.has(id)) return; if (out[id] || (off[id] && tt.date >= off[id])) return; const x = by[id] = by[id] || { id, pts: 0, n: 0, wins: 0, pod: 0, list: [] }; x.pts += r.pts; x.n++; if (r.place === 1) x.wins++; if (r.place <= 3) x.pod++; x.list.push({ tt, ...r }); }); });
     const all = Object.values(by).sort((a, b) => b.pts - a.pts || b.wins - a.wins || b.pod - a.pod || pname(a.id).localeCompare(pname(b.id)));
     // снятые с гонки — внизу отдельным блоком: места и зону финала считаем только среди остальных
     const act = all.filter(r => !off[r.id]), gone = all.filter(r => off[r.id]);
@@ -1482,6 +1720,31 @@ setLang(detectLang(BOOT.tgLang));
     gone.forEach(r => { r.pos = null; r.z = false; r.off = off[r.id]; });
     const rows = act.concat(gone);
     return { ts: ts.filter(tt => tGamesOf(tt.id).some(scoredG) && Object.values(by).some(r => r.list.some(x => x.tt === tt))), rows };
+  }
+  // финал сезона (сыгран): карточка с итогами во вкладке «Сезон». Ищем финал от начала сезона до месяца после его конца.
+  function seasonFinal(S) {
+    const lim = new Date(new Date(S.end + "T12:00:00").getTime() + 31 * 864e5).toISOString().slice(0, 10);
+    const fin = state.tournaments.find(tt => tt.format === "sfinal" && tt.status === "played" && !isTestT(tt) && tt.date && tt.date >= S.start && tt.date <= lim);
+    if (!fin) return null; const gs = tGamesOf(fin.id); if (!gs.some(scoredG)) return null;
+    const I = sfInfo(fin, gs); if (!I.sf.length) return null;
+    const four = I.places.slice(0, 4), low = I.places.slice(4), pts = {};
+    sfinalTable(four, I.sf, I.seed, true).forEach(r => (pts[r.id] = r.pts));
+    if (I.m58s.length >= 2) sfinalTable(low, I.m58s, I.seed, true).forEach(r => (pts[r.id] = r.pts));
+    return { tt: fin, places: I.places, pts, champ: I.places[0] };
+  }
+  function seasonFinalHtml(F, rows, bare) {
+    if (!F || (!bare && !rows.some(r => F.places.includes(r.id)))) return "";
+    const tt = F.tt;
+    if (bare) return `<div class="card sf-season"><div class="row" style="justify-content:space-between;align-items:center;gap:8px;"><div class="tiny">${dateFmt(tt.date)}${tt.s.place ? " · " + esc(tt.s.place) : ""}</div><button class="btn sm ghost" data-act="open-t-tab" data-id="${tt.id}">${t("s_fin_open")}</button></div>
+      <table class="tbl sf-tbl" style="margin-top:8px;"><tr><th></th><th>${t("players")}</th><th title="${esc(t("sf_games_t"))}">${t("sf_games")}</th></tr>
+      ${F.places.map((id, i) => `${i === 4 ? `<tr class="s-cut"><td colspan="3"><span>${t("sf_58")}</span></td></tr>` : ""}<tr class="${meCls(id)}"><td><span class="pos-badge ${medalCls(i + 1)}">${i + 1}</span></td><td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${id}">${avatarHtml(id, 24)}<span class="plink">${esc(pname(id))}</span>${lblHtml(id)}</span></td><td class="lb-elo">${F.pts[id] != null ? F.pts[id] : "—"}</td></tr>`).join("")}</table>
+      <p class="tiny" style="margin:8px 0 0;">${t("s_fin_note")}</p></div>`;
+    return `<div class="card sf-season"><div class="row" style="justify-content:space-between;align-items:center;gap:8px;"><h3 style="margin:0;">🏆 ${t("s_fin_title")}</h3><button class="btn sm ghost" data-act="open-t-tab" data-id="${tt.id}">${t("s_fin_open")}</button></div>
+      <div class="tiny" style="margin-top:4px;">${dateFmt(tt.date)}${tt.s.place ? " · " + esc(tt.s.place) : ""}</div>
+      <div class="sf-champ"><span class="sf-champ-k">👑 ${t("s_fin_champ")}</span><span class="lb-p" data-act="open-profile" data-id="${F.champ}">${avatarHtml(F.champ, 32)}<b class="plink">${esc(pname(F.champ))}</b></span></div>
+      <table class="tbl sf-tbl" style="margin-top:8px;"><tr><th></th><th>${t("players")}</th><th title="${esc(t("sf_games_t"))}">${t("sf_games")}</th></tr>
+      ${F.places.map((id, i) => `${i === 4 ? `<tr class="s-cut"><td colspan="3"><span>${t("sf_58")}</span></td></tr>` : ""}<tr class="${meCls(id)}"><td><span class="pos-badge ${medalCls(i + 1)}">${i + 1}</span></td><td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${id}">${avatarHtml(id, 24)}<span class="plink">${esc(pname(id))}</span>${lblHtml(id)}</span></td><td class="lb-elo">${F.pts[id] != null ? F.pts[id] : "—"}</td></tr>`).join("")}</table>
+      <p class="tiny" style="margin:8px 0 0;">${t("s_fin_note")}</p></div>`;
   }
   const ptsWord = n => t(n % 10 === 1 && n % 100 !== 11 ? "pt1" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "pt2" : "pt5", { n });
   function viewSeason() {
@@ -1492,7 +1755,7 @@ setLang(detectLang(BOOT.tgLang));
     let lg = state.view.sLeague;
     if (!lg) { const mine = me && tabs.find(x => x.rows.some(r => r.id === me.id)); lg = mine ? mine.lg : "D"; }
     const cur = tabs.find(x => x.lg === lg), rows = cur.rows, F = S.finalists, actN = rows.filter(r => !r.off).length;
-    const myRow = me && rows.find(r => r.id === me.id), cut = rows.filter(r => !r.off)[F - 1];
+    const myRow = me && rows.find(r => r.id === me.id), cut = rows.filter(r => !r.off)[F - 1], SF = seasonFinal(S), champ = SF && SF.champ;
     let myCard;
     if (myRow && myRow.off) {
       myCard = `<div class="card s-me"><div class="s-me-pos un s-me-off">—</div>
@@ -1513,12 +1776,46 @@ setLang(detectLang(BOOT.tgLang));
         return `${k === F && actN > F ? `<tr class="s-cut"><td colspan="4"><span>${t("s_final_zone", { n: F })}</span></td></tr>` : ""}${k === actN && r.off ? `<tr class="s-cut s-off-cut"><td colspan="4"><span>${t("s_off_zone")}</span></td></tr>` : ""}
         <tr class="s-row ${isMe ? "me" : ""} ${r.z ? "z" : ""} ${r.off ? "off" : ""}" data-act="s-open" data-id="${r.id}">
           <td><span class="pos-badge ${r.off ? "" : medalCls(r.pos)}">${r.off ? "—" : r.pos}</span></td>
-          <td class="lb-name"><span class="lb-p">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}</span>${r.off ? `<div class="tiny s-off-tag">${t("s_off_tag", { d: dateFmt(r.off) })}</div>` : ""}</td>
+          <td class="lb-name"><span class="lb-p">${avatarHtml(r.id, 28)}<span class="plink">${esc(pname(r.id))}</span>${lblHtml(r.id)}${champ === r.id ? `<span class="s-champ" title="${esc(t("s_fin_champ"))}">👑</span>` : ""}</span>${r.off ? `<div class="tiny s-off-tag">${t("s_off_tag", { d: dateFmt(r.off) })}</div>` : ""}</td>
           <td>${r.n}</td><td class="lb-elo">${r.pts}<span class="s-chev ${open ? "open" : ""}">›</span></td></tr>
         ${open ? `<tr class="s-open-row"><td colspan="4">${detail(r)}<div class="s-det-foot"><span class="tiny">${t("s_total")}</span><b>${ptsWord(r.pts)}</b></div>
           <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap;"><button class="btn sm ghost" data-act="open-profile" data-id="${r.id}">${t("open_profile_btn")}</button>${isAdmin() ? `${r.off ? `<button class="btn sm ghost" data-act="s-on" data-id="${r.id}">↩ ${t("s_on_btn")}</button>` : `<button class="btn sm ghost" data-act="s-off" data-id="${r.id}">⏸ ${t("s_off_btn")}</button>`}<button class="btn sm ghost" data-act="s-out" data-id="${r.id}" data-val="${lg}">${lg === "D" ? "⇧ " + t("s_out_btn_D") : "✕ " + t("s_out_btn", { lg })}</button>` : ""}</div></td></tr>` : ""}`; }).join("")}</table>`
       : `<div class="empty" style="padding:22px 6px;"><div class="ic">🏆</div>${started ? t("s_empty_lg", { lg }) : t("s_soon", { d: dateFmt(S.start) })}</div>`;
     const how = state.view.sHow;
+    const howCard = `<div class="card s-how ${how ? "open" : ""}"><button class="s-how-btn" data-act="s-how"><span class="s-how-ic un">?</span><span class="s-how-txt"><b>${t("s_how")}</b><span class="s-how-mini"><i class="un">+5</i> ${t("s_m1")} · <i class="un">+1</i> ${t("s_m2")} · <i class="un">+10/6/3</i> ${t("s_m3")}</span></span><span class="chev">›</span></button>
+        ${how ? `<div class="s-how-body">
+          <div class="s-rule"><b class="un">+5</b><span>${t("s_r1")}</span></div>
+          <div class="s-rule"><b class="un">+1</b><span>${t("s_r2")}</span></div>
+          <div class="s-rule"><b class="un">+10 / +6 / +3</b><span>${t("s_r3")}</span></div>
+          <p class="tiny" style="margin:12px 0 6px;">${t("s_ex_h")}</p>
+          <div class="s-ex">${[[1, 10], [2, 6], [3, 3], [8, 0], [16, 0]].map(([p, bn]) => `<div><span>${t("s_place_short", { p })}</span><span class="tiny">5 + ${16 - p}${bn ? " + " + bn : ""}</span><b class="un">${5 + 16 - p + bn}</b></div>`).join("")}</div>
+          <p class="tiny" style="margin:12px 0 0;line-height:1.55;">${t("s_pairs_note")}</p>
+          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_final_note", { n: F, d: dateFmt(S.end) })}</p>
+          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_after_note")}</p>
+          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_tie_note")}</p>
+        </div>` : ""}</div>`;
+    if (SF) { // сезон завершён, финал сыгран: сверху чемпион и пьедестал, ниже свёрнутые итоги финала и таблица регулярки
+      const top = SF.places.slice(0, 3), fo = !!state.view.sColFin, ro = !!state.view.sColReg;
+      const pd = i => { const id = top[i - 1]; if (!id) return "";
+        return `<div class="pd pd${i}" data-act="open-profile" data-id="${id}">${i === 1 ? `<div class="pd-crown">👑</div>` : ""}<div class="pd-av">${avatarHtml(id, i === 1 ? 86 : 60)}</div>
+          <div class="pd-n">${esc(pname(id))}</div><div class="pd-b"><span class="un">${i}</span></div></div>`; };
+      const col = (key, open, ic, title) => `<button class="card s-col ${open ? "open" : ""}" data-act="s-col" data-val="${key}"><span class="s-col-ic">${ic}</span><span class="s-col-t">${title}</span><span class="s-col-chev">›</span></button>`;
+      return `<div class="section-head"><h2>${t("season")}</h2></div>
+      <div class="card s-champ-hero">
+        <div class="sch-lock"><img src="logo.svg" alt="048 Padel"><span>×</span><img class="sch-lp th-d" src="lupadel.svg" alt="${esc(partner().name)}"><img class="sch-lp th-l" src="lupadel-dark.svg" alt="${esc(partner().name)}"></div>
+        <div class="sch-kick un">${t("s_champ_of", { n: S.n })}</div>
+        <div class="sch-name un" data-act="open-profile" data-id="${SF.champ}">${esc(pname(SF.champ))}</div>
+        <div class="sch-pod">${pd(2)}${pd(1)}${pd(3)}</div>
+        <div class="sch-foot tiny">${dateFmt(S.start)} — ${dateFmt(S.end)} · ${t("s_fin_title")} ${dateFmt(SF.tt.date)}</div>
+      </div>
+      ${col("fin", fo, "🏆", t("s_res_final"))}
+      ${fo ? seasonFinalHtml(SF, rows, true) : ""}
+      ${col("reg", ro, "📋", t("s_res_reg"))}
+      ${ro ? `${lgChips}
+      ${myCard}
+      <div class="card">${table}${isAdmin() && Object.keys(seasonOut(S, lg)).length ? `<div class="s-out-list"><div class="tiny" style="margin-bottom:6px;">${t("s_out_title", { lg })}</div>${Object.entries(seasonOut(S, lg)).map(([pid, d]) => `<div class="row s-out-row"><span class="lb-p">${avatarHtml(pid, 24)}<span>${esc(pname(pid))}</span><span class="tiny">${t("s_out_since", { d: dateFmt(d) })}</span></span><button class="btn sm ghost" data-act="s-back" data-id="${pid}" data-val="${lg}">↩ ${t("s_back")}</button></div>`).join("")}</div>` : ""}</div>
+      ${howCard}` : ""}`;
+    }
     return `<div class="section-head"><h2>${t("season")}</h2></div>
       ${partner().season ? `<div class="card s-hero co">
         <div class="co-lock"><img class="co-048" src="logo.svg" alt="048 Padel"><span class="co-x">×</span>${httpsOk(partner().shop) ? `<button class="co-lp-btn" data-act="open-link" data-url="${esc(partner().shop)}" data-pt="shop" data-ptw="season"><img class="co-lp" src="lupadel.svg" alt="${esc(partner().name)}"></button>` : `<img class="co-lp" src="lupadel.svg" alt="${esc(partner().name)}">`}</div>
@@ -1533,19 +1830,9 @@ setLang(detectLang(BOOT.tgLang));
           <div><b class="un">${t("s_top", { n: F })}</b><span class="tiny">${t("s_to_final")}</span></div>
         </div>
       </div>
-      <div class="card s-how ${how ? "open" : ""}"><button class="s-how-btn" data-act="s-how"><span class="s-how-ic un">?</span><span class="s-how-txt"><b>${t("s_how")}</b><span class="s-how-mini"><i class="un">+5</i> ${t("s_m1")} · <i class="un">+1</i> ${t("s_m2")} · <i class="un">+10/6/3</i> ${t("s_m3")}</span></span><span class="chev">›</span></button>
-        ${how ? `<div class="s-how-body">
-          <div class="s-rule"><b class="un">+5</b><span>${t("s_r1")}</span></div>
-          <div class="s-rule"><b class="un">+1</b><span>${t("s_r2")}</span></div>
-          <div class="s-rule"><b class="un">+10 / +6 / +3</b><span>${t("s_r3")}</span></div>
-          <p class="tiny" style="margin:12px 0 6px;">${t("s_ex_h")}</p>
-          <div class="s-ex">${[[1, 10], [2, 6], [3, 3], [8, 0], [16, 0]].map(([p, bn]) => `<div><span>${t("s_place_short", { p })}</span><span class="tiny">5 + ${16 - p}${bn ? " + " + bn : ""}</span><b class="un">${5 + 16 - p + bn}</b></div>`).join("")}</div>
-          <p class="tiny" style="margin:12px 0 0;line-height:1.55;">${t("s_pairs_note")}</p>
-          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_final_note", { n: F, d: dateFmt(S.end) })}</p>
-          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_after_note")}</p>
-          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_tie_note")}</p>
-        </div>` : ""}</div>
+      ${howCard}
       ${lgChips}
+      ${seasonFinalHtml(SF, rows)}
       ${myCard}
       <div class="card">${table}${isAdmin() && Object.keys(seasonOut(S, lg)).length ? `<div class="s-out-list"><div class="tiny" style="margin-bottom:6px;">${t("s_out_title", { lg })}</div>${Object.entries(seasonOut(S, lg)).map(([pid, d]) => `<div class="row s-out-row"><span class="lb-p">${avatarHtml(pid, 24)}<span>${esc(pname(pid))}</span><span class="tiny">${t("s_out_since", { d: dateFmt(d) })}</span></span><button class="btn sm ghost" data-act="s-back" data-id="${pid}" data-val="${lg}">↩ ${t("s_back")}</button></div>`).join("")}</div>` : ""}</div>`;
   }
@@ -1569,14 +1856,17 @@ setLang(detectLang(BOOT.tgLang));
   }
   // режим партнёра призов в форме: "" — без партнёра, lupadel/skay — все призы от него, mixed — у каждого приза свой
   const przMode = s => { if (s._prz_mode) return s._prz_mode; const b = (s.prizes || []).map(x => x.by || ""); return !b.length || b.every(x => !x) ? "" : b.every(x => x === b[0]) ? b[0] : "mixed"; };
-  const ptPick = (act, cur, mixed) => `<div class="tf-pt"><span class="tiny">${t("pt_from")}</span><div class="tf-pt-opts">${["", ...PT_KEYS, ...(mixed ? ["mixed"] : [])].map(k =>
-    `<button type="button" class="tf-pt-b ${cur === k ? "on" : ""}" data-act="${act}" data-val="${k}">${k === "" ? t("pt_none") : k === "mixed" ? t("pt_mixed") : lgImg(k)}</button>`).join("")}</div></div>`;
+  // партнёров можно выбрать несколько сразу (кнопки — переключатели); «без партнёра» и «у кожного свій» — отдельно
+  const ptPick = (act, cur, mixed) => { const on = cur === "mixed" ? [] : ptKeys(cur);
+    return `<div class="tf-pt"><span class="tiny">${t("pt_from")}</span><div class="tf-pt-opts">${["", ...PT_KEYS, ...(mixed ? ["mixed"] : [])].map(k =>
+    `<button type="button" class="tf-pt-b ${(k === "" ? cur === "" : k === "mixed" ? cur === "mixed" : on.includes(k)) ? "on" : ""}" data-act="${act}" data-val="${k}">${k === "" ? t("pt_none") : k === "mixed" ? t("pt_mixed") : lgImg(k)}</button>`).join("")}</div></div><p class="tiny" style="margin:4px 0 0;">${t("pt_multi")}</p>`; };
+  const ptToggle = (cur, k) => { if (!k) return ""; const on = cur === "mixed" ? [] : ptKeys(cur), nx = on.includes(k) ? on.filter(x => x !== k) : on.concat(k); return PT_KEYS.filter(x => nx.includes(x)).join("+"); };
   function tournamentFormHtml(tt) {
     const f = state._tf || (state._tf = { id: tt.id, name: tt.name || "", date: tt.date || "", format: tt.format ? fmtKey(tt) : "americano", courts: tt.courts || 2, status: tt.status || "scheduled", s: { reg_open: true, ...tt.s } });
     if (!f.s.raffle_items && f.s.raffle_text) f.s.raffle_items = [{ text: f.s.raffle_text, photo: "" }];
     if (!f._ptNorm) { f._ptNorm = true; const old = f.s.partner_prizes ? "lupadel" : ""; (f.s.prizes || []).forEach(x => { if (x.by === undefined) x.by = old; }); if (f.s.raffle_by === undefined) f.s.raffle_by = old; }
     const s = f.s;
-    const fmts = ["americano", "team_americano", "mexicano", "swiss", "kotc_am", "kotc", "roundrobin", "playoff"];
+    const fmts = fmtAllowed(["americano", "team_americano", "mexicano", "swiss", "kotc_am", "kotc", ...(f.format === "roundrobin" ? ["roundrobin"] : []), "playoff", "gpo", "sfinal"], f.format);
     const kc = { rounds: 10, target: 21, final_target: 32, carry: 1, ...(s.kotc || {}) };
     const inp = (id, label, val, type, extra) => `<label class="field"><span class="lbl">${label}</span><input type="${type || "text"}" id="${id}" value="${esc(val ?? "")}" ${extra || ""}></label>`;
     return `
@@ -1589,7 +1879,7 @@ setLang(detectLang(BOOT.tgLang));
           return `<label class="field"><span class="lbl">${t("t_place")}</span><select id="tfPlaceSel"><option value="" ${!s.place && !other ? "selected" : ""}>—</option>${CLUBS.map(c => `<option value="${esc(c)}" ${!other && s.place === c ? "selected" : ""}>${esc(c)}</option>`).join("")}<option value="__other" ${other ? "selected" : ""}>${t("place_other")}</option></select></label>
             ${other ? inp("tfPlace", t("place_other_name"), s.place) + inp("tfPlaceGeo", t("place_geo"), s.place_geo || "", "text", 'autocomplete="off" placeholder="46.4825, 30.7233 · ' + t("or_maps_link") + '"') : ""}`; })()}
         <div class="field"><span class="lbl">${t("t_format")}</span><div class="wrap-tags">${fmts.map(x => `<span class="chip ${f.format===x?'active':''}" data-act="tf-format" data-val="${x}">${t(x)}</span>`).join("")}</div>
-          <p class="tiny" style="margin:8px 0 0;">${t("fmt_" + (f.format === "roundrobin" ? "team_americano" : f.format))}</p></div>
+          <p class="tiny" style="margin:8px 0 0;">${t("fmt_" + (f.format === "roundrobin" ? "team_americano" : f.format))}</p>${fmtRulesBtn(f.format)}</div>
         ${isKf(f.format) ? `<div class="tf-prz"><span class="lbl">👑 ${t("kotc_settings")}</span>
           <div class="grid2" style="margin-top:6px;">${inp("tfKRounds", t("kotc_rounds"), kc.rounds, "number", 'min="1" max="30"')}${inp("tfKTarget", t("kotc_target"), kc.target, "number", 'min="1" max="99"')}</div>
           ${f.format === "kotc_am" ? `<div class="grid2">${inp("tfKfTarget", t("kotc_final_target"), kc.final_target, "number", 'min="1" max="99"')}${inp("tfKfCarry", t("kotc_carry"), Math.round(kc.carry * 100), "number", 'min="0" max="100"')}</div><p class="tiny" style="margin:-6px 0 0;">${t("kotc_setup_hint")}</p>`
@@ -1614,7 +1904,7 @@ setLang(detectLang(BOOT.tgLang));
             <input type="text" id="tfPrz${i}" maxlength="80" autocomplete="off" placeholder="${t("prize_ph", { n: i + 1 })}" value="${esc(x.text || "")}">
             ${imgOk(x.photo) ? `<span class="tf-prz-ph"><img src="${esc(x.photo)}" alt=""><button type="button" class="icon-btn" data-act="tf-prz-del" data-val="${i}" title="${t("delete")}">✕</button></span>`
               : `<label class="tf-prz-add" title="${t("prize_photo")}">📷<input type="file" accept="image/*" data-act="tf-prz-ph" data-val="${i}" hidden></label>`}</div>
-            ${przMode(s) === "mixed" ? `<div class="tf-pt-one">${["", ...PT_KEYS].map(k => `<button type="button" class="tf-pt-b ${(x.by || "") === k ? "on" : ""}" data-act="tf-prz-by" data-val="${i}:${k}">${k ? lgImg(k) : t("pt_none_short")}</button>`).join("")}</div>` : ""}`).join("")}
+            ${przMode(s) === "mixed" ? `<div class="tf-pt-one">${["", ...PT_KEYS].map(k => `<button type="button" class="tf-pt-b ${(k ? ptKeys(x.by).includes(k) : !ptKeys(x.by).length) ? "on" : ""}" data-act="tf-prz-by" data-val="${i}:${k}">${k ? lgImg(k) : t("pt_none_short")}</button>`).join("")}</div>` : ""}`).join("")}
           ${(s.prizes || []).length ? `<p class="tiny" style="margin:6px 0 0;">${t("prize_photo_hint")}</p>` : ""}
         </div>
         <div class="tf-prz"><div class="row" style="align-items:center;gap:10px;"><span class="lbl" style="flex:1;margin:0;">🎲 ${t("rf_open_tab")}</span>
@@ -1941,7 +2231,7 @@ setLang(detectLang(BOOT.tgLang));
     return `<div class="card"><h3>${t("account")}</h3>
       <div class="stack" style="margin-top:8px;">
         <div class="row"><span class="muted">${t("language")}</span><select id="langSel" style="width:auto;">${LANGS.map(([k, l]) => `<option value="${k}" ${getLang()===k?"selected":""}>${l}</option>`).join("")}</select></div>
-        <div class="row"><span class="muted">${t("role")}</span><strong>${esc(U.role)}</strong></div>
+        <div class="row"><span class="muted">${t("role")}</span><strong>${esc(roleName(U.role))}</strong></div>
         ${homeMode ? `<button class="btn sm" data-act="add-home">${HOME_IC} ${t("home_add_long")}</button>` : ""}
         <button class="btn sm ghost" data-act="logout">${t("logout")}</button>
       </div></div>`;
@@ -1997,7 +2287,7 @@ setLang(detectLang(BOOT.tgLang));
     const queue = state.players.filter(p => p.levelStatus !== "ok");
     const pendingN = queue.filter(p => p.levelStatus === "pending").length;
     const sub = state.view.adm || (pendingN ? "review" : "ratings");
-    const tabs = [["review", t("review_tab"), pendingN], ["ratings", t("ratings_admin")], ...(isAdmin() ? [["visits", t("visits_tab")], ["nom", "🔒 " + t("nom_tab")], ["partner", "🤝 " + t("p_tab")], ["clubs", "📍 " + t("clubs_tab")], ["disc", "🎟 " + t("disc_tab"), discList().filter(x => !x.used).length], ["group", "📣 " + t("grp_tab")]] : []), ["roles", t("roles")]];
+    const tabs = [["review", t("review_tab"), pendingN], ["ratings", t("ratings_admin")], ...(isAdmin() ? [["visits", t("visits_tab")], ["nom", "🔒 " + t("nom_tab")], ["partner", "🤝 " + t("p_tab")], ["clubs", "📍 " + t("clubs_tab")], ["disc", "🎟 " + t("disc_tab"), discList().filter(x => !x.used).length], ["group", "📣 " + t("grp_tab")], ["log", "📜 " + t("log_tab")]] : []), ["roles", t("roles")]];
     let body = "";
     if (sub === "ratings") {
       const q = (state.view.q || "").toLowerCase(); const E = computeElo();
@@ -2016,6 +2306,7 @@ setLang(detectLang(BOOT.tgLang));
           </div></div>`).join("")}</div></div>`;
     } else if (sub === "roles") body = membersCardHtml();
     else if (sub === "visits") body = visitsHtml();
+    else if (sub === "log" && isAdmin()) body = logHtml();
     else if (sub === "group" && isAdmin()) { const bot = state.view.grpBot || "Padel048Bot", er = state.view.grpErr;
       body = `<div class="card"><h3>${t("grp_title")}</h3>
         ${state.group ? `<p style="margin:8px 0 12px;">✅ ${t("grp_connected", { g: esc(state.group) })}</p>` : `<p class="tiny" style="margin:8px 0 0;">${t("grp_none")}</p>`}
@@ -2062,6 +2353,31 @@ setLang(detectLang(BOOT.tgLang));
   const seenFmt = ts => { if (!ts) return "—"; const d = new Date(ts), now = new Date(), hm = d.toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" });
     const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), diff = Math.round((day(now) - day(d)) / 864e5);
     return diff === 0 ? t("today") + " " + hm : diff === 1 ? t("yesterday") + " " + hm : String(d.getDate()).padStart(2, "0") + "." + String(d.getMonth() + 1).padStart(2, "0") + " " + hm; };
+  // ---------- журнал действий (админы) ----------
+  function logHtml() {
+    const S = state._log || (state._log = { rows: null, busy: false, end: false });
+    const load = more => { if (S.busy) return; S.busy = true;
+      Promise.all([db.listLogs(more && S.rows && S.rows.length ? S.rows[S.rows.length - 1].id : null, 100), state._visits ? null : db.adminMembers().catch(() => [])])
+        .then(([r, vis]) => { if (vis) state._visits = vis; S.rows = more ? (S.rows || []).concat(r) : r; S.end = r.length < 100; S.busy = false; render(); })
+        .catch(e => { S.busy = false; S.rows = S.rows || []; err(e); render(); }); };
+    if (!S.rows) { load(false); return `<div class="card"><p class="tiny">…</p></div>`; }
+    S.load = load;
+    const nm = uid => { if (!uid) return t("log_sys"); const p = state.players.find(x => x.userId === uid); if (p) return p.name; const m = (state._visits || []).find(x => x.userId === uid); return (m && (m.name || (m.username ? "@" + m.username : ""))) || "—"; };
+    const LC = LOC(), TZ = "Europe/Kyiv";
+    const dayK = d => d.toLocaleDateString("en-CA", { timeZone: TZ });
+    const dayL = d => { const x = d.toLocaleDateString(LC, { timeZone: TZ, weekday: "short", day: "numeric", month: "long" }); return x.charAt(0).toUpperCase() + x.slice(1); };
+    const hm = d => d.toLocaleTimeString(LC, { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
+    let last = "", html = "";
+    for (const r of S.rows) { const d = new Date(r.at), k = dayK(d), who = nm(r.userId), p = r.userId && state.players.find(x => x.userId === r.userId);
+      if (k !== last) { html += `<div class="log-day">${esc(dayL(d))}</div>`; last = k; }
+      html += `<div class="log-row" data-s="${esc((who + " " + r.action).toLowerCase())}"><span class="log-t">${hm(d)}</span><div class="log-m"><b ${p ? `data-act="open-profile" data-id="${p.id}" style="cursor:pointer;"` : ""}>${esc(who)}</b> <span>${esc(r.action)}</span></div></div>`; }
+    return `<div class="card">
+      <div class="row" style="margin-bottom:10px;gap:8px;"><input id="logQ" type="search" placeholder="${esc(t("log_search"))}" style="flex:1;min-width:0;"><button class="btn sm ghost" data-act="log-refresh">↻</button></div>
+      <p class="tiny" style="margin:0 0 8px;">${t("log_hint")}</p>
+      <div id="logList">${html || `<div class="tiny">${t("log_empty")}</div>`}</div>
+      ${S.end ? "" : `<div class="row" style="justify-content:center;margin-top:10px;"><button class="btn sm ghost" data-act="log-more" ${S.busy ? "disabled" : ""}>${t("log_more")}</button></div>`}
+    </div>`;
+  }
   function visitsHtml() {
     if (!state._visits) { if (!state._vl) { state._vl = true; db.adminMembers().then(r => { state._visits = r; state._vl = false; render(); }).catch(e => { state._vl = false; state._visits = []; err(e); }); } return `<div class="card"><p class="tiny">…</p></div>`; }
     const st = m => { const p = m.playerId && byId(state.players, m.playerId); return !p ? "none" : p.levelStatus === "pending" ? "pending" : p.levelStatus === "quiz_required" ? "quiz" : "ok"; };
@@ -2076,7 +2392,7 @@ setLang(detectLang(BOOT.tgLang));
       ${rows.map(m => { const p = m.playerId && byId(state.players, m.playerId), b = badge[st(m)];
         return `<div class="vis-row">
           ${p ? `<span data-act="open-profile" data-id="${p.id}" style="cursor:pointer;">${avatarHtml(p.id, 38)}</span>` : `<span class="avatar ph" style="width:38px;height:38px;">${SIL}</span>`}
-          <div class="vis-main"><div class="vis-name">${esc((p && p.name) || m.name || "—")}${m.role !== "player" ? ` <span class="role-tag ${m.role}">${m.role}</span>` : ""}</div>
+          <div class="vis-main"><div class="vis-name">${esc((p && p.name) || m.name || "—")}${m.role !== "player" ? ` <span class="role-tag ${m.role}">${esc(roleName(m.role))}</span>` : ""}</div>
             <div class="tiny">${m.username ? `<span class="tg-link" data-act="open-tg" data-u="${esc(m.username)}">@${esc(m.username)}</span>` : `<span>ID ${esc(m.tgId ?? "—")}</span>`}${p && m.name && m.name !== p.name ? ` · ${esc(m.name)}` : ""}</div>
             <div class="tiny">${t("vis_seen")}: <b>${seenFmt(m.seen)}</b> · ${t("vis_first")}: ${seenFmt(m.joined)}</div></div>
           <span class="vis-badge ${b[0]}">${b[1]}</span></div>`; }).join("") || `<div class="tiny">${t("nobody_yet")}</div>`}
@@ -2088,7 +2404,7 @@ setLang(detectLang(BOOT.tgLang));
     const ms = state._members.slice().sort((a, b) => (order[a.role]-order[b.role]) || (a.name||"").localeCompare(b.name||""));
     const canSet = m => m.userId !== U.id && m.role !== "owner" && !(U.role === "admin" && m.role === "admin");
     return `<div class="card"><div>${ms.map(m => `<div class="link-row p-row"><span class="p-row-main" style="cursor:default;">${m.playerId ? avatarHtml(m.playerId, 34) : `<span class="avatar ph" style="width:34px;height:34px;">${SIL}</span>`}<span><span class="p-row-name">${esc(m.name || "—")}</span><br><span class="tiny">${m.playerId && byId(state.players, m.playerId) ? esc(pname(m.playerId)) : "—"}</span></span></span>
-      <span class="p-row-side">${canSet(m) ? `<select class="role-sel" data-act="set-role" data-id="${m.userId}">${["admin","editor","player","viewer"].filter(r => U.role === "owner" || r !== "admin").map(r => `<option value="${r}" ${m.role===r?"selected":""}>${r}</option>`).join("")}</select>` : `<span class="role-tag ${m.role}">${m.role}</span>`}</span></div>`).join("")}</div></div>`;
+      <span class="p-row-side">${canSet(m) ? `<select class="role-sel" data-act="set-role" data-id="${m.userId}">${["admin","editor","player","viewer"].filter(r => U.role === "owner" || r !== "admin").map(r => `<option value="${r}" ${m.role===r?"selected":""}>${esc(roleName(r))}</option>`).join("")}</select>` : `<span class="role-tag ${m.role}">${esc(roleName(m.role))}</span>`}</span></div>`).join("")}</div></div>`;
   }
 
   // ---------- рендер и события ----------
@@ -2100,7 +2416,8 @@ setLang(detectLang(BOOT.tgLang));
   const G = createGames({ state, db, esc, isField, toast, err, render: () => render(), reload: () => reload(), myPlayer, isAdmin, computeElo, eloExpect, ELO, letter, levelBadge, letterClass, avatarHtml, pname, pl,
     lvNow, fmtLv, today, uid, CLUBS, LV_G, lvLetters, setLvLetters, rangeLabel, regsOf, ask, byId, gameId, newFtour, regErrMsg });
 
-  function render() { _EC = null; _DISC = null; pendingRender = false;
+  function render() { _inR = true; try { render0(); } finally { _inR = false; } }
+  function render0() { _EC = null; _DISC = null; pendingRender = false; try { ptBar(); } catch (e) { console.error(e); }
     const v = document.getElementById("view");
     // если экран перерисовался, пока вводили счёт, — вернуть курсор и ещё не сохранённые цифры (ввод с компьютера быстрый)
     const ae0 = document.activeElement, keep = ae0 && ae0.classList && ae0.classList.contains("sc-in") && v.contains(ae0) ? { gid: ae0.dataset.gid, side: ae0.dataset.side,
@@ -2172,6 +2489,7 @@ setLang(detectLang(BOOT.tgLang));
       else if (a === "quiz-back") on(() => { const d = state._onb; if (d.step > 0) d.step--; else if (d.retest) state._onb = null; else d.step = null; render(); });
       else if (a === "retest-start") on(() => { state._onb = { retest: true, source: "quiz", step: 0, answers: [], name: "", ig: "" }; window.scrollTo(0, 0); render(); });
 
+      else if (a === "fmt-rules") on(() => fmtRulesSheet(el.dataset.val));
       else if (a === "fmt-info") on(() => { const tt = byId(state.tournaments, id); if (tt) fmtSheet(tt); });
       else if (a === "club-add" || a === "club-del" || a === "club-save") on(async () => {
         const list = state._clubs || clubsCfg().map(c => ({ ...c })); list.forEach((c, i) => { const n = document.getElementById("clN" + i), g = document.getElementById("clG" + i); if (n) c.name = n.value.replace(/\s+/g, " ").trim(); if (g) c.geo = g.value.trim(); });
@@ -2184,9 +2502,9 @@ setLang(detectLang(BOOT.tgLang));
       else if (a === "note-toggle") on(() => { state.view.noteOpen = state.view.noteOpen === id ? null : id; render(); });
       else if (a === "prz-zoom") on(() => { const u = el.dataset.url; if (!imgOk(u)) return; const d = document.createElement("div"); d.className = "img-zoom"; d.innerHTML = `<img src="${esc(u)}" alt="">`; d.onclick = () => d.remove(); document.body.appendChild(d); });
       else if (a === "tf-prz-n") el.onchange = () => { readTf(); const n = +el.value; const f = state._tf, m = przMode(f.s); f.s.prizes = Array.from({ length: n }, (_, i) => (f.s.prizes || [])[i] || { text: "", photo: "", by: m === "mixed" ? "" : m }); render(); };
-      else if (a === "tf-prz-mode") on(() => { readTf(); const f = state._tf, m = el.dataset.val; if (m === "mixed") f.s._prz_mode = "mixed"; else { delete f.s._prz_mode; (f.s.prizes || []).forEach(x => x.by = m); } render(); });
-      else if (a === "tf-prz-by") on(() => { readTf(); const [i, k] = el.dataset.val.split(":"), x = (state._tf.s.prizes || [])[+i]; if (x) x.by = k; state._tf.s._prz_mode = "mixed"; render(); });
-      else if (a === "tf-rf-by") on(() => { readTf(); state._tf.s.raffle_by = el.dataset.val; render(); });
+      else if (a === "tf-prz-mode") on(() => { readTf(); const f = state._tf, m = el.dataset.val; if (m === "mixed") f.s._prz_mode = "mixed"; else { const v = ptToggle(przMode(f.s), m); delete f.s._prz_mode; (f.s.prizes || []).forEach(x => x.by = v); } render(); });
+      else if (a === "tf-prz-by") on(() => { readTf(); const [i, k] = el.dataset.val.split(":"), x = (state._tf.s.prizes || [])[+i]; if (x) x.by = ptToggle(x.by || "", k); state._tf.s._prz_mode = "mixed"; render(); });
+      else if (a === "tf-rf-by") on(() => { readTf(); state._tf.s.raffle_by = ptToggle(state._tf.s.raffle_by || "", el.dataset.val); render(); });
       else if (a === "tf-rf-n") el.onchange = () => { readTf(); const n = +el.value, f = state._tf; f.s.raffle_items = Array.from({ length: n }, (_, i) => (f.s.raffle_items || [])[i] || { text: "", photo: "" }); render(); };
       else if (a === "tf-rf-del") on(() => { readTf(); const i = +el.dataset.val; if (state._tf.s.raffle_items[i]) state._tf.s.raffle_items[i].photo = ""; render(); });
       else if (a === "tf-rf-ph") el.onchange = async () => { const fl = el.files && el.files[0]; if (!fl) return; readTf(); const i = +el.dataset.val, f = state._tf;
@@ -2199,7 +2517,8 @@ setLang(detectLang(BOOT.tgLang));
       else if (a === "t-back") on(() => { state.view.t = null; state.view.fix = null; state.view.run = null; state.view.liveRound = null; render(); });
       else if (a === "new-t") on(() => { const nid = uid(); state._tf = { id: nid, isNew: true, name: "", date: today(), format: "americano", courts: 2, status: "scheduled", s: { reg_open: true, slots: 8, approval: true } }; state.view.t = nid; state.view.editT = nid; render(); });
       else if (a === "edit-t") on(() => { state._tf = null; state.view.editT = id; render(); });
-      else if (a === "tf-format") on(() => { const f = readTf(), was = f.format; f.format = el.dataset.val; if (f.format === "team_americano") f.s.pairs = true; else if (was === "team_americano") f.s.pairs = false; render(); });
+      else if (a === "tf-format") on(() => { const f = readTf(), was = f.format; f.format = el.dataset.val; if (f.format === "team_americano" || f.format === "gpo") f.s.pairs = true; else if (was === "team_americano" || was === "gpo") f.s.pairs = false; if (f.format === "sfinal" && was !== "sfinal") { f.s.sf_pre = { sl: f.s.season_league ?? null, slots: f.s.slots ?? null, courts: f.courts ?? null }; f.s.pairs = false; f.s.slots = 8; f.s.season_league = "none"; f.courts = 1; }
+        else if (was === "sfinal" && f.format !== "sfinal") { const pr = f.s.sf_pre || {}; f.s.season_league = pr.sl && pr.sl !== "none" ? pr.sl : (f.s.kind ? "none" : "auto"); if (pr.slots) f.s.slots = pr.slots; if (pr.courts) f.courts = pr.courts; delete f.s.sf_pre; } render(); });
       else if (a === "tf-pairs") { el.onchange = () => { readTf(); render(); }; }
       else if (a === "tf-lvsel") { el.onchange = () => { const box = document.getElementById(el.dataset.val === "min" ? "tfMin" : "tfMax"); if (box) box.value = el.value; readTf(); render(); }; }
       else if (a === "tf-cancel") on(() => { const f = state._tf; state._tf = null; state.view.editT = null; if (f && f.isNew) state.view.t = null; render(); });
@@ -2241,11 +2560,16 @@ setLang(detectLang(BOOT.tgLang));
       else if (a === "lv-step") on(() => { keepPf(); const pf = state._pf; pf.level = Math.round((pf.level + +el.dataset.val) * 10) / 10; render(); });
       else if (a === "run-open") on(() => { const tt = byId(state.tournaments, id); state._run = initRun(tt); state.view.run = id; window.scrollTo(0, 0); render(); });
       else if (a === "run-cancel") on(() => { state._run = null; state.view.run = null; render(); });
-      else if (a === "run-format") on(() => { const r = readRun(), tt = byId(state.tournaments, r.tid); r.format = el.dataset.val; r.teams = buildTeams(tt, runPlayers(tt.id), false); r.touched = false; r.rounds = runDefaultRounds(r, runPlayers(tt.id).length); render(); });
+      else if (a === "run-format") on(() => { const r = readRun(), tt = byId(state.tournaments, r.tid); r.format = el.dataset.val; if (r.format === "gpo") { r.mode = "race"; r.target = 6; } r.teams = buildTeams(tt, runPlayers(tt.id), false); r.touched = false; r.rounds = runDefaultRounds(r, runPlayers(tt.id).length); render(); });
+      else if (a === "sf-seed-mv") on(() => { const r = readRun(), [i, d] = el.dataset.val.split(":").map(Number), j = i + d; if (!r.seed || j < 0 || j >= r.seed.length) return; [r.seed[i], r.seed[j]] = [r.seed[j], r.seed[i]]; render(); });
       else if (a === "run-mode") on(() => { const r = readRun(); r.mode = el.dataset.val; if (r.mode === "race" && (r.target == null || r.target > 15)) r.target = 6; if (r.mode === "total" && (r.target == null || r.target < 10)) r.target = 21; render(); });
       else if (a === "run-shuffle") on(() => { const r = readRun(), tt = byId(state.tournaments, r.tid); r.teams = buildTeams(tt, runPlayers(tt.id), true); render(); });
       else if (a === "run-start") on(async () => { el.disabled = true; await startRun(); el.disabled = false; });
       else if (a === "live-tab") on(() => { state.view.liveTab = el.dataset.val; render(); });
+      else if (a === "gpo-tab") on(() => { state.view.gpoTab = el.dataset.val; render(); });
+      else if (a === "gpo-br") on(() => { state.view.gpoBr = el.dataset.val; render(); });
+      else if (a === "run-gsize") on(() => { const r = readRun(); r.gSize = +el.dataset.val; if (r.gUp !== 99 && r.gUp >= r.gSize) r.gUp = r.gSize - 1; render(); });
+      else if (a === "run-gup") on(() => { const r = readRun(); r.gUp = +el.dataset.val; render(); });
       else if (a === "live-round") on(() => { state.view.liveRound = +el.dataset.val; render(); if (el.tagName === "BUTTON") { const c = document.querySelector(".rnd-chips"); if (c) c.scrollIntoView({ block: "start", behavior: "smooth" }); else window.scrollTo(0, 0); } });
       else if (a === "live-next") on(async () => { el.disabled = true; await nextRound(id); });
       else if (a === "live-remove") on(() => removeLastRound(id));
@@ -2274,6 +2598,7 @@ setLang(detectLang(BOOT.tgLang));
         else delete m[id];
         await discSave({ season_off: all }); toast(t(a === "s-off" ? "s_off_done" : "s_on_done", { name: pname(id) })); });
       else if (a === "s-how") on(() => { state.view.sHow = !state.view.sHow; render(); });
+      else if (a === "s-col") on(() => { const k = el.dataset.val === "fin" ? "sColFin" : "sColReg"; state.view[k] = !state.view[k]; render(); });
       else if (a === "elo-how") on(() => { state.view.eloHow = !state.view.eloHow; render(); });
       else if (a === "lbl-toggle") on(() => { state.view.lblOpen = state.view.lblOpen === id ? null : id; render(); });
       else if (a === "lbl-ok") on(() => { const inp = el.parentElement.querySelector("input.lbl-in"); if (inp) inp.blur(); }); // сохранит onchange
@@ -2294,6 +2619,8 @@ setLang(detectLang(BOOT.tgLang));
       else if (a === "add-home") on(addToHome);
       else if (a === "vis-f") on(() => { state.view.visF = el.dataset.val; render(); });
       else if (a === "vis-refresh") on(() => { state._visits = null; render(); });
+      else if (a === "log-refresh") on(() => { state._log = null; render(); });
+      else if (a === "log-more") on(() => { if (state._log && state._log.load) { el.disabled = true; state._log.load(true); } });
       else if (a === "open-tg") on(() => { const u = "https://t.me/" + el.dataset.u; try { if (tgApp && tgApp.openTelegramLink && tgApp.initData) { tgApp.openTelegramLink(u); return; } } catch (e) {} window.open(u, "_blank"); });
       else if (a === "field-ok") on(() => { const sc = el.dataset.scope || ""; const inp = el.parentElement && el.parentElement.querySelector("input,textarea"); if (inp) inp.blur();
         if (sc === "ob") { keepOnb(); el.classList.add("done"); setTimeout(() => el.classList.remove("done"), 900); }
@@ -2378,15 +2705,20 @@ setLang(detectLang(BOOT.tgLang));
     v.querySelectorAll("input.lbl-in").forEach(inp => { inp.onchange = () => saveLabel(inp); inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); inp.blur(); } }; });
     v.querySelectorAll(".ok-wrap input").forEach(inp => { inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); const b = inp.parentElement.querySelector(".ok-btn"); if (b) b.click(); } }; });
     const pfPhoto = document.getElementById("pfPhoto"); if (pfPhoto) pfPhoto.onchange = async () => { const f = pfPhoto.files && pfPhoto.files[0]; if (!f) return; try { keepPf(); state._pf.avatar = await readAvatarFile(f); render(); } catch (e) { err(e); } };
+    const lq = document.getElementById("logQ"); if (lq) { lq.value = state._logQ || ""; const f = () => { const v = (state._logQ = lq.value).trim().toLowerCase(); document.querySelectorAll("#logList .log-row").forEach(r => { r.style.display = !v || r.dataset.s.includes(v) ? "" : "none"; }); document.querySelectorAll("#logList .log-day").forEach(h => { let n = h.nextElementSibling, any = false; while (n && !n.classList.contains("log-day")) { if (n.style.display !== "none") any = true; n = n.nextElementSibling; } h.style.display = any ? "" : "none"; }); }; lq.oninput = f; if (lq.value) f(); }
     const q = document.getElementById("admQ"); if (q) q.oninput = () => { state.view.q = q.value; render(); const e2 = document.getElementById("admQ"); e2.focus(); e2.setSelectionRange(e2.value.length, e2.value.length); };
     const ls = document.getElementById("langSel"); if (ls) ls.onchange = () => { setLang(ls.value); document.documentElement.lang = ls.value; render(); };
     // счёт: при «сумме очков» второе число подставляется само; сохраняем, когда поле теряет фокус или Enter
     v.querySelectorAll("input.sc-in").forEach(inp => {
       const box = inp.closest(".match"), other = () => box.querySelector(`input.sc-in[data-side="${inp.dataset.side === "A" ? "B" : "A"}"]`);
-      inp.oninput = () => { const g = byId(state.games, inp.dataset.gid), tt = g && byId(state.tournaments, g.tournamentId), sc = (tt && tt.scoring) || {};
-        const tgt = g && tt ? rTarget(tt, g) : null;
-        delete inp.dataset.auto; markOk(box, false, true); if (!g || !sumMode(tt, g) || !tgt || inp.value === "") return; const o = other();
-        if (o.value === "" || o.dataset.auto) { const val = tgt - Math.round(+inp.value); if (val >= 0) { o.value = val; o.dataset.auto = "1"; } } };
+      inp.dataset.prev = inp.value;
+      inp.oninput = e => { const g = byId(state.games, inp.dataset.gid), tt = g && byId(state.tournaments, g.tournamentId);
+        const tgt = g && tt ? rTarget(tt, g) : null, prev = inp.dataset.prev || ""; inp.dataset.prev = inp.value;
+        // стирание (Backspace) не подставляет второе число: иначе 14 → 1 сразу ставило 20 и так по кругу
+        const del = (e && e.inputType ? e.inputType.startsWith("delete") : false) || inp.value.length < prev.length;
+        delete inp.dataset.auto; markOk(box, false, true); if (!g || !sumMode(tt, g) || !tgt) return; const o = other();
+        if (del || inp.value === "") { if (o.dataset.auto) { o.value = ""; delete o.dataset.auto; o.dataset.prev = ""; } return; }
+        if (o.value === "" || o.dataset.auto) { const val = tgt - Math.round(+inp.value); if (val >= 0) { o.value = val; o.dataset.auto = "1"; o.dataset.prev = String(val); } else if (o.dataset.auto) { o.value = ""; delete o.dataset.auto; } } };
       // переход между полями одного матча ничего не сохраняет (иначе уходит промежуточный счёт вроде автоподставленного 12:7);
       // ушли из матча — проверка в focusout ниже, ✓/Enter — явное сохранение
       inp.onchange = () => setTimeout(() => { if (document.activeElement === inp) saveScoreFrom(box); }, 0);
@@ -2431,5 +2763,5 @@ setLang(detectLang(BOOT.tgLang));
   // ссылка из бота: ?g=<id> (личка, кнопка web_app) или startapp=g_<id> (кнопка в группе) — сразу открыть игру
   try { const sp = tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.start_param, gq = new URLSearchParams(location.search).get("g") || (sp && /^g_/.test(sp) ? sp.slice(2) : null); const gt = gq && byId(state.tournaments, gq);
     if (gt && isGameT(gt)) { state.tab = "games"; if (gt.s.kind === "ftour") state.view.t = gt.id; else state.view.g = gt.id; } } catch (e) {}
-  render();
+  render(); window.__048ok = true;
 })();

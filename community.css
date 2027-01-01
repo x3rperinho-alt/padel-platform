@@ -1122,7 +1122,7 @@ html[data-theme="light"] .ct2 .ct-bottom { border-top-color: rgba(40,30,20,.08);
 html[data-theme="light"] .t-status.res { color: #B45309; border-color: rgba(180,83,9,.3); background: rgba(245,177,76,.12); }
 /* Skay.ua — свой фон в логотипе, тёмная подложка не нужна; LuPadel в кнопках выбора — на тёмной подложке */
 html[data-theme="light"] .lg-skay { background: none !important; padding: 0 !important; }
-html[data-theme="light"] .tf-pt-b .lg-lupadel, html[data-theme="light"] .prz-pt .lg-lupadel, html[data-theme="light"] .rf-t-by .lg-lupadel { background: #17171B; padding: 3px 6px; border-radius: 6px; box-sizing: content-box; }
+html[data-theme="light"] .tf-pt-b .lg-lupadel, html[data-theme="light"] .prz-pt .lg-lupadel, html[data-theme="light"] .rf-t-by .lg-lupadel, html[data-theme="light"] .tf-pt-b .lg-to4ka, html[data-theme="light"] .prz-pt .lg-to4ka, html[data-theme="light"] .rf-t-by .lg-to4ka { background: #17171B; padding: 3px 6px; border-radius: 6px; box-sizing: content-box; }
 html[data-theme="light"] .tf-pt-b { border-color: rgba(0,0,0,.14); background: rgba(0,0,0,.03); }
 html[data-theme="light"] .tf-pt-b.on { border-color: #E8650A; background: rgba(255,122,26,.12); box-shadow: 0 0 0 1px #E8650A inset; }
 html[data-theme="light"] .adm-tag { color: #B8510A; background: rgba(255,122,26,.12); border-color: rgba(184,81,10,.45); }
@@ -1134,3 +1134,123 @@ html[data-theme="light"] .live-grid .match:focus-within { border-color: rgba(255
 html[data-theme="light"] .test-tag { color: #1F6FB2; background: rgba(31,111,178,.08); border-color: rgba(31,111,178,.4); }
 html[data-theme="light"] .tf-test { border-color: rgba(31,111,178,.35); }
 html[data-theme="light"] .s-out-list { border-top-color: rgba(40,30,20,.14); }
+.tb-note{margin:6px 0 0;opacity:.75}
+
+/* ===== финал сезона ===== */
+.sf-seed { display: flex; flex-direction: column; gap: 6px; }
+.sf-seed-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 12px; background: rgba(255,255,255,.03); border: 1px solid var(--line); }
+.sf-seed-row .run-tn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-g { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 7px; font: 800 12px Unbounded, Manrope, sans-serif; flex: none; }
+.sf-gA { background: var(--orange-soft); color: var(--court); border: 1px solid rgba(255,122,26,.45); }
+.sf-gB { background: rgba(255,255,255,.06); color: var(--ink); border: 1px solid var(--line-2); }
+.sf-mv { display: flex; gap: 4px; flex: none; }
+.sf-mv .btn { min-width: 34px; padding: 4px 8px; }
+.sf-h { margin: 16px 0 2px; font: 700 14px Unbounded, Manrope, sans-serif; }
+.sf-h:first-child { margin-top: 4px; }
+.sf-note { margin: 0 0 4px; }
+.sf-tbl tr.sf-cut td { border-bottom: 2px solid rgba(255,122,26,.55); }
+.sf-tb { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font: 600 11px Manrope, sans-serif; color: var(--court); background: var(--orange-soft); border: 1px solid rgba(255,122,26,.35); vertical-align: middle; white-space: nowrap; }
+/* ленты чипов выходят к краям экрана ровно на отступ страницы (14px) — без лишних 2px, из-за которых страница чуть ездила вбок */
+.chips-scroll { margin-left: -14px; margin-right: -14px; padding-left: 14px; padding-right: 14px; }
+
+/* журнал действий */
+.log-day { margin: 14px 0 4px; font: 700 12px Manrope, sans-serif; color: var(--ink-2); }
+.log-day:first-child { margin-top: 0; }
+.log-row { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; line-height: 1.35; }
+.log-row:last-child { border-bottom: 0; }
+.log-t { flex: none; width: 42px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.log-m { min-width: 0; overflow-wrap: anywhere; }
+
+/* Групи + плей-оф */
+.gpo-tabs { margin: 8px 0 4px; }
+.gpo-h { margin: 16px 0 6px; font: 700 14px Unbounded, Manrope, sans-serif; }
+.gpo-t tr.gpo-upr td:first-child { box-shadow: inset 3px 0 0 var(--court); }
+.gpo-ms { margin: 6px 0 4px; display: grid; gap: 4px; }
+.gpo-m { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; font-size: 12.5px; color: var(--ink-2); }
+.gpo-m .r { text-align: right; }
+.gpo-sc { font-variant-numeric: tabular-nums; color: var(--ink); min-width: 34px; text-align: center; }
+.gpo-pn { min-width: 0; overflow-wrap: anywhere; }
+.gpo-w { color: var(--ink); font-weight: 700; }
+.gpo-brs { margin: 10px 0 2px; }
+.gpo-stage { display: grid; gap: 8px; }
+.gpo-bx { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); overflow: hidden; }
+.gpo-bx.bye { padding: 9px 12px; font-size: 13px; display: flex; gap: 6px; flex-wrap: wrap; }
+.gpo-bl { display: flex; justify-content: space-between; gap: 10px; padding: 8px 12px; font-size: 13px; }
+.gpo-bl + .gpo-bl { border-top: 1px solid var(--line); }
+.gpo-bl b { font-variant-numeric: tabular-nums; min-width: 18px; text-align: right; }
+.gpo-bye, .gpo-tbd { color: var(--ink-3); font-style: italic; }
+.gpo-prev { display: grid; gap: 4px; margin: 6px 0 14px; font-size: 13px; }
+.gpo-pg b { display: inline-block; min-width: 18px; color: var(--court); }
+.fr-btn { margin-top: 10px; }
+.fr-tags { margin-bottom: 12px; }
+.fr-body p { margin: 0 0 10px; line-height: 1.5; }
+
+/* несколько партнёров у одного приза / розыгрыша (LuPadel + TO4KA) */
+.lg-multi { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.prz-pt .lg-multi { flex-direction: column; align-items: flex-end; gap: 4px; }
+.pt-top .lg-multi .pt-logo { height: 24px; }
+/* несколько партнёров на карточке турнира: отдельная кнопка на каждого */
+.t-row-pts { flex: none; align-self: center; display: flex; flex-direction: column; align-items: stretch; gap: 5px; }
+.t-row-pts-l { font: 700 9.5px/1 "Manrope", sans-serif; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); text-align: center; }
+.t-row-pts .t-row-pt { align-self: stretch; padding: 7px 8px; }
+.ct2-side .t-row-pts { align-self: flex-end; min-width: 72px; }
+
+/* финал сезона во вкладке «Сезон» */
+.sf-season .sf-champ{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:10px 12px;border-radius:14px;background:rgba(255,122,26,.12);border:1px solid rgba(255,122,26,.35)}
+.sf-season .sf-champ-k{font-weight:700;font-size:13px;color:var(--accent,#FF7A1A)}
+.sf-season .sf-champ .lb-p{gap:8px}
+.s-champ{margin-left:6px;font-size:14px}
+
+/* ---------- наши партнёры: тонкая строка над нижним меню, видна на всех вкладках ---------- */
+nav.tabs { flex-wrap: wrap; }
+body { padding-bottom: 104px; }
+.ptbar { flex: 0 0 100%; order: -1; display: flex; align-items: center; justify-content: center; gap: 10px; margin: -2px 0 4px; padding: 0 0 6px; border-bottom: 1px solid rgba(255,255,255,.05); }
+.ptbar[hidden] { display: none; }
+.ptb-k { font-size: 9.5px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
+.ptb-l { display: flex; align-items: center; gap: 2px; }
+.ptb-b { all: unset; cursor: pointer; display: flex; align-items: center; padding: 3px 6px; border-radius: 8px; opacity: .92; }
+.ptb-b:active { background: rgba(255,255,255,.06); }
+.ptb-i { display: block; height: 15px; width: auto; }
+.ptb-i.lg-to4ka { height: 12px; }
+.ptb-x { font-style: normal; font-size: 10px; font-weight: 700; color: var(--ink-3); }
+.ptb-i.th-l { display: none; }
+html[data-theme="light"] .ptb-i.th-d { display: none; }
+html[data-theme="light"] .ptb-i.th-l { display: block; }
+html[data-theme="light"] .ptbar { border-bottom-color: rgba(0,0,0,.06); }
+
+/* ---------- сезон завершён: чемпион и пьедестал ---------- */
+.s-champ-hero { position: relative; overflow: hidden; text-align: center; padding: 18px 14px 14px; border: 1px solid rgba(255,122,26,.45);
+  background: radial-gradient(420px 220px at 50% 0%, rgba(255,122,26,.28), transparent 70%), var(--surface); }
+.sch-lock { display: flex; align-items: center; justify-content: center; gap: 10px; opacity: .9; }
+.sch-lock img { height: 22px; width: auto; display: block; }
+.sch-lock .sch-lp { height: 18px; }
+.sch-lock span { color: var(--ink-3); font-weight: 700; font-size: 13px; }
+.sch-kick { margin-top: 14px; font-size: 11px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--court); }
+.sch-name { margin-top: 6px; font-size: 30px; font-weight: 800; line-height: 1.05; letter-spacing: -.02em; cursor: pointer; }
+.sch-pod { display: flex; align-items: flex-end; justify-content: center; gap: 8px; margin-top: 18px; }
+.pd { flex: 1; max-width: 130px; display: flex; flex-direction: column; align-items: center; cursor: pointer; min-width: 0; }
+.pd-crown { font-size: 26px; line-height: 1; margin-bottom: 2px; }
+.pd-av { border-radius: 50%; padding: 3px; background: linear-gradient(135deg, #C9C6C0, #6F6C67); }
+.pd1 .pd-av { background: linear-gradient(135deg, #FFD08A, #FF7A1A); box-shadow: 0 0 24px rgba(255,122,26,.45); }
+.pd3 .pd-av { background: linear-gradient(135deg, #E3A273, #8A4A22); }
+.pd-av .avatar, .pd-av img { display: block; }
+.pd-n { margin-top: 8px; font-weight: 700; font-size: 13px; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd1 .pd-n { font-size: 15px; }
+.pd-b { width: 100%; margin-top: 8px; border-radius: 12px 12px 4px 4px; display: flex; align-items: flex-start; justify-content: center; padding-top: 8px;
+  background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); border: 1px solid var(--line-2); border-bottom: none; }
+.pd-b span { font-size: 22px; font-weight: 800; color: var(--ink-2); }
+.pd1 .pd-b { height: 84px; background: linear-gradient(180deg, rgba(255,122,26,.40), rgba(255,122,26,.08)); border-color: rgba(255,122,26,.5); }
+.pd1 .pd-b span { color: #fff; font-size: 28px; }
+.pd2 .pd-b { height: 60px; }
+.pd3 .pd-b { height: 44px; }
+.sch-foot { margin-top: 12px; color: var(--ink-3); }
+.s-col { -webkit-appearance: none; appearance: none; font: inherit; color: inherit; text-align: left; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.card.s-col { padding: 14px 16px; }
+.s-col-ic { font-size: 18px; }
+.s-col-t { flex: 1; font-weight: 700; font-size: 15px; }
+.s-col-chev { font-size: 22px; color: var(--ink-3); transition: transform .18s; }
+.s-col.open .s-col-chev { transform: rotate(90deg); color: var(--court); }
+.sch-lock .th-l { display: none; }
+html[data-theme="light"] .sch-lock .th-d { display: none; }
+html[data-theme="light"] .sch-lock .th-l { display: block; }
+.pd1 .pd-n { display: none; }
