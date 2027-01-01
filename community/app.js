@@ -6,6 +6,14 @@ import { courtMix, americanoSchedule, americanoNext, teamNextRound, defaultAmeri
 import { t, setLang, getLang, detectLang, LANGS, dateFmt, quiz, quizLevel, quizElo } from "./i18n.js";
 import { createGames, timeRangeHtml, shiftEnd } from "./games.js";
 
+// телефон мог взять новый app.js, а остальные файлы — из старого кэша (тогда вместо текста видны ключи вроде guest_bar).
+// Тогда один раз принудительно обновляем файлы и перезапускаем. При новых текстах в i18n.js — менять ключ проверки на самый новый.
+if (t("guest_reg_btn") === "guest_reg_btn") {
+  try { if (!sessionStorage.getItem("c048_fix")) { sessionStorage.setItem("c048_fix", "1");
+    Promise.all(["i18n.js", "games.js", "auth.js", "engine.js", "db.js", "community.css", "theme.css", "index.html"].map(f => fetch(f, { cache: "reload" }).catch(() => {})))
+      .then(() => location.reload()); } } catch (e) {}
+}
+
 setLang(detectLang(null));
 const db = createDb(CONFIG);
 const BOOT = await bootstrap(db);
