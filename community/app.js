@@ -233,6 +233,16 @@ setLang(detectLang(BOOT.tgLang));
     return `<button type="button" class="t-row-pt" data-act="open-link" data-url="${esc(httpsOk(P.shop) ? P.shop : "")}"${k === "lupadel" ? ` data-pt="shop" data-ptw="${where}" data-ptt="${esc(tt.id)}"` : ""}>${label ? `<span>${t("prizes_by_short")}</span>` : ""}${lgImg(k)}</button>`; };
   const ptSquare = (tt, where) => { const ks = tPartners(tt); if (!ks.length) return ""; if (ks.length === 1) return ptBtn(ks[0], where, tt, true);
     return `<div class="t-row-pts"><span class="t-row-pts-l">${t("prizes_by_short")}</span>${ks.map(k => ptBtn(k, where, tt, false)).join("")}</div>`; };
+  // постоянные партнёры сезона — плашка под шапкой на всех вкладках (логотипы кликабельные, клики LuPadel считаются)
+  const BAR_PT = ["lupadel", "to4ka"];
+  const BAR_DARK = { lupadel: "lupadel-dark.svg", to4ka: "to4ka-dark.png" };
+  function ptBar() { const el = document.getElementById("ptBar"); if (!el) return;
+    const ks = ((((state.league || {}).bar_partners)) || BAR_PT).filter(k => ptOf(k));
+    if (!ks.length) { el.hidden = true; return; }
+    const html = `<span class="ptb-k">${t("ptbar")}</span><span class="ptb-l">${ks.map((k, i) => { const P = ptOf(k), u = httpsOk(P.shop) ? P.shop : "";
+      const img = `<img class="ptb-i lg-${k} th-d" src="${P.logo}" alt="${esc(P.name)}">${BAR_DARK[k] ? `<img class="ptb-i lg-${k} th-l" src="${BAR_DARK[k]}" alt="${esc(P.name)}">` : ""}`;
+      return (i ? `<i class="ptb-x">×</i>` : "") + (u ? `<button type="button" class="ptb-b" data-act="open-link" data-url="${esc(u)}"${k === "lupadel" ? ` data-pt="shop" data-ptw="bar"` : ""}>${img}</button>` : `<span class="ptb-b">${img}</span>`); }).join("")}</span>`;
+    if (el._h !== html) { el.innerHTML = html; el._h = html; } el.hidden = false; }
   function partnerHtml(kind, tid) {
     const P = partner(), btn = (u, l, k) => httpsOk(u) ? `<button class="btn sm" data-act="open-link" data-url="${esc(u)}" data-pt="${k}" data-ptw="${kind}" data-ptt="${esc(tid || "")}">${l} ↗</button>` : "";
     const links = btn(P.shop, t("p_shop"), "shop") + btn(P.consult, t("p_consult"), "consult");
@@ -2380,7 +2390,7 @@ setLang(detectLang(BOOT.tgLang));
     lvNow, fmtLv, today, uid, CLUBS, LV_G, lvLetters, setLvLetters, rangeLabel, regsOf, ask, byId, gameId, newFtour, regErrMsg });
 
   function render() { _inR = true; try { render0(); } finally { _inR = false; } }
-  function render0() { _EC = null; _DISC = null; pendingRender = false;
+  function render0() { _EC = null; _DISC = null; pendingRender = false; try { ptBar(); } catch (e) { console.error(e); }
     const v = document.getElementById("view");
     // если экран перерисовался, пока вводили счёт, — вернуть курсор и ещё не сохранённые цифры (ввод с компьютера быстрый)
     const ae0 = document.activeElement, keep = ae0 && ae0.classList && ae0.classList.contains("sc-in") && v.contains(ae0) ? { gid: ae0.dataset.gid, side: ae0.dataset.side,
