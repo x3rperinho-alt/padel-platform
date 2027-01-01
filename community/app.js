@@ -32,6 +32,9 @@ setLang(detectLang(BOOT.tgLang));
   const today = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
   const uid = () => "t_" + Math.random().toString(36).slice(2, 10);
   const state = { players: [], tournaments: [], games: [], registrations: [], league: {}, tab: "tournaments", view: {} };
+  // режим просмотра: без анкеты можно всё смотреть, но ничего нельзя делать (записаться, создать игру и т.д.)
+  try { state.guest = localStorage.getItem("c048_guest") === "1"; } catch (e) { state.guest = false; }
+  const GUEST_OK = new Set(["t-tab","note-toggle","prz-zoom","open-t","open-t-tab","t-back","fmt-rules","fmt-info","open-profile","p-back","s-col","s-how","s-league","s-open","live-tab","live-round","gpo-tab","gpo-br","lv-group","tt-tab","toggle-rounds","toggle-ach","mh-all","elo-how","facts-toggle","facts-copy","split-toggle","vis-f","disc-filter","st-r","r-active","open-link","open-tg","copy-nick","g-tab","g-kind","g-lv","g-open","g-back","ob-source","ob-save","quiz-save","quiz-start","quiz-ans","quiz-back","field-ok","guest-on","guest-go"]);
   Object.assign(state, BOOT.data);
   const U = BOOT.user;
   const isAdmin = () => U && (U.role === "owner" || U.role === "admin");
@@ -242,7 +245,7 @@ setLang(detectLang(BOOT.tgLang));
     const html = `<span class="ptb-k">${t("ptbar")}</span><span class="ptb-l">${ks.map((k, i) => { const P = ptOf(k), u = httpsOk(P.shop) ? P.shop : "";
       const img = `<img class="ptb-i lg-${k} th-d" src="${P.logo}" alt="${esc(P.name)}">${BAR_DARK[k] ? `<img class="ptb-i lg-${k} th-l" src="${BAR_DARK[k]}" alt="${esc(P.name)}">` : ""}`;
       return (i ? `<i class="ptb-x">×</i>` : "") + (u ? `<button type="button" class="ptb-b" data-act="open-link" data-url="${esc(u)}"${k === "lupadel" ? ` data-pt="shop" data-ptw="bar"` : ""}>${img}</button>` : `<span class="ptb-b">${img}</span>`); }).join("")}</span>`;
-    if (el._h !== html) { el.innerHTML = html; el._h = html; } el.hidden = false; }
+    if (el._h !== html) { el.innerHTML = html; el._h = html; bind(el); } el.hidden = false; } // плашка вне #view — кнопки привязываем сами
   function partnerHtml(kind, tid) {
     const P = partner(), btn = (u, l, k) => httpsOk(u) ? `<button class="btn sm" data-act="open-link" data-url="${esc(u)}" data-pt="${k}" data-ptw="${kind}" data-ptt="${esc(tid || "")}">${l} ↗</button>` : "";
     const links = btn(P.shop, t("p_shop"), "shop") + btn(P.consult, t("p_consult"), "consult");
@@ -334,6 +337,10 @@ setLang(detectLang(BOOT.tgLang));
   const regToast = r => /pending/.test(r || "") ? t("request_sent") : /reserve/.test(r || "") ? t("registered_reserve") : t("registered_main");
 
   // ---------- анкета ----------
+  const isGuest = () => !!state.guest && !myPlayer() && !canEdit();
+  const setGuest = v => { state.guest = v; try { if (v) localStorage.setItem("c048_guest", "1"); else localStorage.removeItem("c048_guest"); } catch (e) {} };
+  const guestGo = () => { state.tab = "profile"; state.view.t = null; state.view.pid = null; state.view.g = null; state.view.gNew = null; window.scrollTo(0, 0); render(); };
+  async function guestNudge() { if (await ask(t("guest_q"))) guestGo(); }
   function viewOnboarding() {
     const d = state._onb || (state._onb = { name: (U.name && U.name !== "?" ? U.name : ""), source: "playtomic", level: "", ig: "", step: null, answers: [] });
     if (d.step != null) return viewQuiz(d);
@@ -341,6 +348,7 @@ setLang(detectLang(BOOT.tgLang));
     const lv = isQuiz ? null : toRaketo(d.source, d.level);
     return `
       <div class="section-head"><h2>${t("welcome")}</h2></div>
+      ${state.guest ? "" : `<div class="guest-offer"><div><b>${t("guest_offer_t")}</b><span class="tiny">${t("guest_offer_s")}</span></div><button class="btn sm" data-act="guest-on">${t("guest_offer_btn")}</button></div>`}
       <div class="card">
         <p class="tiny" style="margin:0 0 14px;">${t("onboarding_hint")}</p>
         <label class="field"><span class="lbl">${t("your_name")}</span>${okWrap(`<input type="text" id="obName" value="${esc(d.name)}" maxlength="40" enterkeyhint="done">`, "ob")}</label>
@@ -388,7 +396,7 @@ setLang(detectLang(BOOT.tgLang));
     try {
       if (d.retest) await db.submitQuiz(d.answers.slice(), score);
       else await db.createMyPlayer(d.name.trim(), lv, d.source, extra);
-      state._onb = null; await reload(); toast(isQuiz ? t("saved") : t("sent_review"));
+      state._onb = null; setGuest(false); await reload(); toast(isQuiz ? t("saved") : t("sent_review"));
     } catch (e) { // второе нажатие, пока первое сохранялось: игрок уже создан — просто показываем его
       if (/already has player|players_one_per_user|duplicate key/.test(String((e && e.message) || ""))) { state._onb = null; await reload(); return; }
       err(e); }
@@ -497,7 +505,7 @@ setLang(detectLang(BOOT.tgLang));
     const approvalNote = tt.s.approval && canReg ? `<p class="tiny" style="margin:8px 0 0;">${t("approval_note")}</p>` : "";
     const rejNote = rej ? `<div class="rej-note">${t("rejected_note")}</div>` : "";
     let regBtn;
-    if (!me) regBtn = `<p class="tiny">${t("need_card")}</p>`;
+    if (!me) regBtn = isGuest() ? `<button class="btn primary block" data-act="guest-go">${t("guest_reg_btn")}</button>` : `<p class="tiny">${t("need_card")}</p>`;
     else if (me.levelStatus !== "ok") regBtn = `<p class="tiny">${t("reg_need_level")}</p>`;
     else if (mine) regBtn = `<div class="row">${regBadge(mine)}${!pairs && mine.status === "reserve" && mine.approval !== "pending" ? `<span class="tiny">${t("you_in_reserve_pos", { n: res.findIndex(r => r.playerId === me.id) + 1 })}</span>` : ""}${canReg ? `<button class="btn sm" data-act="unreg" data-id="${tid}">${mine.approval === "pending" ? t("withdraw_request") : t("unregister")}</button>` : ""}</div>`
       + (mine.approval === "pending" ? `<p class="tiny" style="margin:8px 0 0;">${t("pending_hint")}</p>` : "")
@@ -2424,7 +2432,7 @@ setLang(detectLang(BOOT.tgLang));
       vals: [...ae0.closest(".match").querySelectorAll("input.sc-in")].map(x => [x.dataset.side, x.value, x.dataset.auto]) } : null;
     const me = myPlayer(); LBL = {};
     if (me && state._onb && state._onb.retest && state._onb.step != null) v.innerHTML = viewQuiz(state._onb);
-    else if (!me && state.tab !== "admin") v.innerHTML = viewOnboarding();
+    else if (!me && state.tab !== "admin" && (!isGuest() || (state.tab === "profile" && !(state.view.pid && byId(state.players, state.view.pid))))) v.innerHTML = viewOnboarding();
     else if (state.tab === "tournaments") v.innerHTML = viewTournaments();
     else if (state.tab === "games") { if (state.view.t && !byId(state.tournaments, state.view.t) && !(state._tf && state._tf.id === state.view.t)) state.view.t = null; // турнир удалили — назад к списку игр
       v.innerHTML = state.view.t ? viewTournamentDetail(state.view.t) : G.view() || (state.view.t ? viewTournamentDetail(state.view.t) : ""); }
@@ -2432,6 +2440,7 @@ setLang(detectLang(BOOT.tgLang));
     else if (state.tab === "season") v.innerHTML = viewSeason();
     else if (state.tab === "admin") v.innerHTML = viewAdmin();
     else v.innerHTML = viewProfile();
+    if (isGuest() && (state.tab !== "profile" || state.view.pid)) v.insertAdjacentHTML("afterbegin", `<div class="guest-bar"><span class="guest-bar-t">👀 ${t("guest_bar")}</span><button class="btn sm primary" data-act="guest-go">${t("guest_fill")}</button></div>`);
     document.querySelectorAll("nav.tabs button").forEach(b => { b.classList.toggle("active", b.dataset.tab === state.tab); if (b.dataset.tab === "admin") b.hidden = !canEdit(); });
     const labels = { games: G.label(), tournaments: t("tournaments"), season: t("season"), rating: t("rating"), admin: t("admin"), profile: t("profile") };
     document.querySelectorAll("nav.tabs button .lbl").forEach(l => l.textContent = labels[l.parentElement.dataset.tab]);
@@ -2481,6 +2490,9 @@ setLang(detectLang(BOOT.tgLang));
       const a = el.dataset.act, id = el.dataset.id;
       const on = fn => { el.onclick = ev => { ev.stopPropagation(); if (el.classList.contains("busy")) return; const r = fn(ev);
         if (r && typeof r.then === "function") { el.classList.add("busy"); r.finally(() => el.classList.remove("busy")); } }; };
+      if (isGuest() && !GUEST_OK.has(a)) { if (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA") el.disabled = true; else on(guestNudge); return; }
+      if (a === "guest-on") { on(() => { setGuest(true); state.tab = "tournaments"; window.scrollTo(0, 0); render(); }); return; }
+      if (a === "guest-go") { on(guestGo); return; }
       if (G.act(a, el, id, on)) return;
       if (a === "ob-source") on(() => { keepOnb(); if (state._onb.source !== el.dataset.val) state._onb.level = ""; state._onb.source = el.dataset.val; render(); });
       else if (a === "ob-save" || a === "quiz-save") on(saveOnboarding);
