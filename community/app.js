@@ -1732,9 +1732,13 @@ setLang(detectLang(BOOT.tgLang));
     if (I.m58s.length >= 2) sfinalTable(low, I.m58s, I.seed, true).forEach(r => (pts[r.id] = r.pts));
     return { tt: fin, places: I.places, pts, champ: I.places[0] };
   }
-  function seasonFinalHtml(F, rows) {
-    if (!F || !rows.some(r => F.places.includes(r.id))) return "";
+  function seasonFinalHtml(F, rows, bare) {
+    if (!F || (!bare && !rows.some(r => F.places.includes(r.id)))) return "";
     const tt = F.tt;
+    if (bare) return `<div class="card sf-season"><div class="row" style="justify-content:space-between;align-items:center;gap:8px;"><div class="tiny">${dateFmt(tt.date)}${tt.s.place ? " · " + esc(tt.s.place) : ""}</div><button class="btn sm ghost" data-act="open-t-tab" data-id="${tt.id}">${t("s_fin_open")}</button></div>
+      <table class="tbl sf-tbl" style="margin-top:8px;"><tr><th></th><th>${t("players")}</th><th title="${esc(t("sf_games_t"))}">${t("sf_games")}</th></tr>
+      ${F.places.map((id, i) => `${i === 4 ? `<tr class="s-cut"><td colspan="3"><span>${t("sf_58")}</span></td></tr>` : ""}<tr class="${meCls(id)}"><td><span class="pos-badge ${medalCls(i + 1)}">${i + 1}</span></td><td class="lb-name"><span class="lb-p" data-act="open-profile" data-id="${id}">${avatarHtml(id, 24)}<span class="plink">${esc(pname(id))}</span>${lblHtml(id)}</span></td><td class="lb-elo">${F.pts[id] != null ? F.pts[id] : "—"}</td></tr>`).join("")}</table>
+      <p class="tiny" style="margin:8px 0 0;">${t("s_fin_note")}</p></div>`;
     return `<div class="card sf-season"><div class="row" style="justify-content:space-between;align-items:center;gap:8px;"><h3 style="margin:0;">🏆 ${t("s_fin_title")}</h3><button class="btn sm ghost" data-act="open-t-tab" data-id="${tt.id}">${t("s_fin_open")}</button></div>
       <div class="tiny" style="margin-top:4px;">${dateFmt(tt.date)}${tt.s.place ? " · " + esc(tt.s.place) : ""}</div>
       <div class="sf-champ"><span class="sf-champ-k">👑 ${t("s_fin_champ")}</span><span class="lb-p" data-act="open-profile" data-id="${F.champ}">${avatarHtml(F.champ, 32)}<b class="plink">${esc(pname(F.champ))}</b></span></div>
@@ -1778,6 +1782,40 @@ setLang(detectLang(BOOT.tgLang));
           <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap;"><button class="btn sm ghost" data-act="open-profile" data-id="${r.id}">${t("open_profile_btn")}</button>${isAdmin() ? `${r.off ? `<button class="btn sm ghost" data-act="s-on" data-id="${r.id}">↩ ${t("s_on_btn")}</button>` : `<button class="btn sm ghost" data-act="s-off" data-id="${r.id}">⏸ ${t("s_off_btn")}</button>`}<button class="btn sm ghost" data-act="s-out" data-id="${r.id}" data-val="${lg}">${lg === "D" ? "⇧ " + t("s_out_btn_D") : "✕ " + t("s_out_btn", { lg })}</button>` : ""}</div></td></tr>` : ""}`; }).join("")}</table>`
       : `<div class="empty" style="padding:22px 6px;"><div class="ic">🏆</div>${started ? t("s_empty_lg", { lg }) : t("s_soon", { d: dateFmt(S.start) })}</div>`;
     const how = state.view.sHow;
+    const howCard = `<div class="card s-how ${how ? "open" : ""}"><button class="s-how-btn" data-act="s-how"><span class="s-how-ic un">?</span><span class="s-how-txt"><b>${t("s_how")}</b><span class="s-how-mini"><i class="un">+5</i> ${t("s_m1")} · <i class="un">+1</i> ${t("s_m2")} · <i class="un">+10/6/3</i> ${t("s_m3")}</span></span><span class="chev">›</span></button>
+        ${how ? `<div class="s-how-body">
+          <div class="s-rule"><b class="un">+5</b><span>${t("s_r1")}</span></div>
+          <div class="s-rule"><b class="un">+1</b><span>${t("s_r2")}</span></div>
+          <div class="s-rule"><b class="un">+10 / +6 / +3</b><span>${t("s_r3")}</span></div>
+          <p class="tiny" style="margin:12px 0 6px;">${t("s_ex_h")}</p>
+          <div class="s-ex">${[[1, 10], [2, 6], [3, 3], [8, 0], [16, 0]].map(([p, bn]) => `<div><span>${t("s_place_short", { p })}</span><span class="tiny">5 + ${16 - p}${bn ? " + " + bn : ""}</span><b class="un">${5 + 16 - p + bn}</b></div>`).join("")}</div>
+          <p class="tiny" style="margin:12px 0 0;line-height:1.55;">${t("s_pairs_note")}</p>
+          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_final_note", { n: F, d: dateFmt(S.end) })}</p>
+          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_after_note")}</p>
+          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_tie_note")}</p>
+        </div>` : ""}</div>`;
+    if (SF) { // сезон завершён, финал сыгран: сверху чемпион и пьедестал, ниже свёрнутые итоги финала и таблица регулярки
+      const top = SF.places.slice(0, 3), fo = !!state.view.sColFin, ro = !!state.view.sColReg;
+      const pd = i => { const id = top[i - 1]; if (!id) return "";
+        return `<div class="pd pd${i}" data-act="open-profile" data-id="${id}">${i === 1 ? `<div class="pd-crown">👑</div>` : ""}<div class="pd-av">${avatarHtml(id, i === 1 ? 86 : 60)}</div>
+          <div class="pd-n">${esc(pname(id))}</div><div class="pd-b"><span class="un">${i}</span></div></div>`; };
+      const col = (key, open, ic, title) => `<button class="card s-col ${open ? "open" : ""}" data-act="s-col" data-val="${key}"><span class="s-col-ic">${ic}</span><span class="s-col-t">${title}</span><span class="s-col-chev">›</span></button>`;
+      return `<div class="section-head"><h2>${t("season")}</h2></div>
+      <div class="card s-champ-hero">
+        <div class="sch-lock"><img src="logo.svg" alt="048 Padel"><span>×</span><img class="sch-lp th-d" src="lupadel.svg" alt="${esc(partner().name)}"><img class="sch-lp th-l" src="lupadel-dark.svg" alt="${esc(partner().name)}"></div>
+        <div class="sch-kick un">${t("s_champ_of", { n: S.n })}</div>
+        <div class="sch-name un" data-act="open-profile" data-id="${SF.champ}">${esc(pname(SF.champ))}</div>
+        <div class="sch-pod">${pd(2)}${pd(1)}${pd(3)}</div>
+        <div class="sch-foot tiny">${dateFmt(S.start)} — ${dateFmt(S.end)} · ${t("s_fin_title")} ${dateFmt(SF.tt.date)}</div>
+      </div>
+      ${col("fin", fo, "🏆", t("s_res_final"))}
+      ${fo ? seasonFinalHtml(SF, rows, true) : ""}
+      ${col("reg", ro, "📋", t("s_res_reg"))}
+      ${ro ? `${lgChips}
+      ${myCard}
+      <div class="card">${table}${isAdmin() && Object.keys(seasonOut(S, lg)).length ? `<div class="s-out-list"><div class="tiny" style="margin-bottom:6px;">${t("s_out_title", { lg })}</div>${Object.entries(seasonOut(S, lg)).map(([pid, d]) => `<div class="row s-out-row"><span class="lb-p">${avatarHtml(pid, 24)}<span>${esc(pname(pid))}</span><span class="tiny">${t("s_out_since", { d: dateFmt(d) })}</span></span><button class="btn sm ghost" data-act="s-back" data-id="${pid}" data-val="${lg}">↩ ${t("s_back")}</button></div>`).join("")}</div>` : ""}</div>
+      ${howCard}` : ""}`;
+    }
     return `<div class="section-head"><h2>${t("season")}</h2></div>
       ${partner().season ? `<div class="card s-hero co">
         <div class="co-lock"><img class="co-048" src="logo.svg" alt="048 Padel"><span class="co-x">×</span>${httpsOk(partner().shop) ? `<button class="co-lp-btn" data-act="open-link" data-url="${esc(partner().shop)}" data-pt="shop" data-ptw="season"><img class="co-lp" src="lupadel.svg" alt="${esc(partner().name)}"></button>` : `<img class="co-lp" src="lupadel.svg" alt="${esc(partner().name)}">`}</div>
@@ -1792,18 +1830,7 @@ setLang(detectLang(BOOT.tgLang));
           <div><b class="un">${t("s_top", { n: F })}</b><span class="tiny">${t("s_to_final")}</span></div>
         </div>
       </div>
-      <div class="card s-how ${how ? "open" : ""}"><button class="s-how-btn" data-act="s-how"><span class="s-how-ic un">?</span><span class="s-how-txt"><b>${t("s_how")}</b><span class="s-how-mini"><i class="un">+5</i> ${t("s_m1")} · <i class="un">+1</i> ${t("s_m2")} · <i class="un">+10/6/3</i> ${t("s_m3")}</span></span><span class="chev">›</span></button>
-        ${how ? `<div class="s-how-body">
-          <div class="s-rule"><b class="un">+5</b><span>${t("s_r1")}</span></div>
-          <div class="s-rule"><b class="un">+1</b><span>${t("s_r2")}</span></div>
-          <div class="s-rule"><b class="un">+10 / +6 / +3</b><span>${t("s_r3")}</span></div>
-          <p class="tiny" style="margin:12px 0 6px;">${t("s_ex_h")}</p>
-          <div class="s-ex">${[[1, 10], [2, 6], [3, 3], [8, 0], [16, 0]].map(([p, bn]) => `<div><span>${t("s_place_short", { p })}</span><span class="tiny">5 + ${16 - p}${bn ? " + " + bn : ""}</span><b class="un">${5 + 16 - p + bn}</b></div>`).join("")}</div>
-          <p class="tiny" style="margin:12px 0 0;line-height:1.55;">${t("s_pairs_note")}</p>
-          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_final_note", { n: F, d: dateFmt(S.end) })}</p>
-          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_after_note")}</p>
-          <p class="tiny" style="margin:8px 0 0;line-height:1.55;">${t("s_tie_note")}</p>
-        </div>` : ""}</div>
+      ${howCard}
       ${lgChips}
       ${seasonFinalHtml(SF, rows)}
       ${myCard}
@@ -2571,6 +2598,7 @@ setLang(detectLang(BOOT.tgLang));
         else delete m[id];
         await discSave({ season_off: all }); toast(t(a === "s-off" ? "s_off_done" : "s_on_done", { name: pname(id) })); });
       else if (a === "s-how") on(() => { state.view.sHow = !state.view.sHow; render(); });
+      else if (a === "s-col") on(() => { const k = el.dataset.val === "fin" ? "sColFin" : "sColReg"; state.view[k] = !state.view[k]; render(); });
       else if (a === "elo-how") on(() => { state.view.eloHow = !state.view.eloHow; render(); });
       else if (a === "lbl-toggle") on(() => { state.view.lblOpen = state.view.lblOpen === id ? null : id; render(); });
       else if (a === "lbl-ok") on(() => { const inp = el.parentElement.querySelector("input.lbl-in"); if (inp) inp.blur(); }); // сохранит onchange

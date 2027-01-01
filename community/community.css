@@ -1217,3 +1217,40 @@ body { padding-bottom: 104px; }
 html[data-theme="light"] .ptb-i.th-d { display: none; }
 html[data-theme="light"] .ptb-i.th-l { display: block; }
 html[data-theme="light"] .ptbar { border-bottom-color: rgba(0,0,0,.06); }
+
+/* ---------- сезон завершён: чемпион и пьедестал ---------- */
+.s-champ-hero { position: relative; overflow: hidden; text-align: center; padding: 18px 14px 14px; border: 1px solid rgba(255,122,26,.45);
+  background: radial-gradient(420px 220px at 50% 0%, rgba(255,122,26,.28), transparent 70%), var(--surface); }
+.sch-lock { display: flex; align-items: center; justify-content: center; gap: 10px; opacity: .9; }
+.sch-lock img { height: 22px; width: auto; display: block; }
+.sch-lock .sch-lp { height: 18px; }
+.sch-lock span { color: var(--ink-3); font-weight: 700; font-size: 13px; }
+.sch-kick { margin-top: 14px; font-size: 11px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: var(--court); }
+.sch-name { margin-top: 6px; font-size: 30px; font-weight: 800; line-height: 1.05; letter-spacing: -.02em; cursor: pointer; }
+.sch-pod { display: flex; align-items: flex-end; justify-content: center; gap: 8px; margin-top: 18px; }
+.pd { flex: 1; max-width: 130px; display: flex; flex-direction: column; align-items: center; cursor: pointer; min-width: 0; }
+.pd-crown { font-size: 26px; line-height: 1; margin-bottom: 2px; }
+.pd-av { border-radius: 50%; padding: 3px; background: linear-gradient(135deg, #C9C6C0, #6F6C67); }
+.pd1 .pd-av { background: linear-gradient(135deg, #FFD08A, #FF7A1A); box-shadow: 0 0 24px rgba(255,122,26,.45); }
+.pd3 .pd-av { background: linear-gradient(135deg, #E3A273, #8A4A22); }
+.pd-av .avatar, .pd-av img { display: block; }
+.pd-n { margin-top: 8px; font-weight: 700; font-size: 13px; line-height: 1.2; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd1 .pd-n { font-size: 15px; }
+.pd-b { width: 100%; margin-top: 8px; border-radius: 12px 12px 4px 4px; display: flex; align-items: flex-start; justify-content: center; padding-top: 8px;
+  background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.03)); border: 1px solid var(--line-2); border-bottom: none; }
+.pd-b span { font-size: 22px; font-weight: 800; color: var(--ink-2); }
+.pd1 .pd-b { height: 84px; background: linear-gradient(180deg, rgba(255,122,26,.40), rgba(255,122,26,.08)); border-color: rgba(255,122,26,.5); }
+.pd1 .pd-b span { color: #fff; font-size: 28px; }
+.pd2 .pd-b { height: 60px; }
+.pd3 .pd-b { height: 44px; }
+.sch-foot { margin-top: 12px; color: var(--ink-3); }
+.s-col { -webkit-appearance: none; appearance: none; font: inherit; color: inherit; text-align: left; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.card.s-col { padding: 14px 16px; }
+.s-col-ic { font-size: 18px; }
+.s-col-t { flex: 1; font-weight: 700; font-size: 15px; }
+.s-col-chev { font-size: 22px; color: var(--ink-3); transition: transform .18s; }
+.s-col.open .s-col-chev { transform: rotate(90deg); color: var(--court); }
+.sch-lock .th-l { display: none; }
+html[data-theme="light"] .sch-lock .th-d { display: none; }
+html[data-theme="light"] .sch-lock .th-l { display: block; }
+.pd1 .pd-n { display: none; }
